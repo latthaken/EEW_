@@ -8,7 +8,7 @@
 | ขั้น | ไฟล์หลัก | หน้าที่ |
 |---|---|---|
 | โหลดข้อมูล | `data_loader.py`, `station_db.py`, `signal_utils.py` | อ่านไฟล์ `station/<event>/<CODE>_<date>_<time>.txt`, ตาราง `stations.csv` (code,lat,lon,table,vs30), filter/haversine/azimuth |
-| 1 คลื่น P | `p_wave.py` | band-pass → STA/LTA → AIC → ให้คะแนนคุณภาพ pick (weight 0-4) |
+| 1 คลื่น P | `p_wave.py` | band-pass → CF = x² → STA/LTA (Dai et al., 2023) → AIC → ให้คะแนนคุณภาพ pick (weight 0-4) |
 | 2 คลื่น S | `s_wave.py` | pick คลื่น S / Lg ในหน้าต่างรอบเวลาที่คาด บนแกน R/T ด้วย AIC |
 | 3 ตำแหน่ง | `epicenter.py`, `pipeline.py` | grid search จากเวลา P + Lg, Geiger (ทรงกลม + โลก 2 ชั้น Pg/Pn/Sg/Sn/Lg), association, วนซ้ำจนนิ่ง, `teleseism_check`, `refine_depth` |
 | 4 ขนาด | `magnitude.py` | Mw_P (Pd + τc) ช่วงแรก, Ms_BB แปลงเป็น Mw เมื่อมีข้อมูล; มี Ms_BB ใช้ Ms_BB |
@@ -37,6 +37,8 @@
   1) v_app ของหน้าคลื่น P ≥ 15 km/s  2) พบ Lg < 35% ของสถานีที่มี P  3) เวลา Lg คลาด > 20 s
   ทดสอบแล้ว: M8.8 คัมชัตกา 3/3, เหตุการณ์ในภูมิภาคทั้ง 4 ได้ 0/3 — แก้เกณฑ์แล้วต้องรัน `run_validation.py` ดูทั้ง 5 เหตุการณ์
 - ทิศจาก plane-wave fit คลาดมาก (M8.8: 83° เทียบจริง ~35°) จึงไม่แสดงทิศในการ์ด
+- `run_validation.py`: `mmi_rmse` ใช้ผลสุดท้าย ส่วน `first_*`, `alert_*`, `lead_*` วัด ณ เวลาที่ต้องตัดสินใจ (Mw 7.7 RMSE รอบแรก 2.99 เทียบกับสุดท้าย 0.85)
+- `run_intensity.simulate` หาตำแหน่งจาก `hypo["locator_picks"]` ที่มาถึงแล้ว และคำนวณขนาดจากระยะของเวลานั้น (`location_at`, `magnitude_at`) แต่ pick, Pd/τc/Vmax, QC และการตัดสิน teleseism ยังมาจากผลสุดท้าย; `no_tele_*` นับการเตือนถ้ายังไม่รู้ว่าเป็น teleseism (M8.8: 15 สถานี)
 
 ## ค่าตั้งต้น
 - **`config.EVENT`** เลือกโฟลเดอร์เหตุการณ์ใน `station/` ที่สคริปต์ `run_*.py` ใช้ (ค่าตั้งต้น `2025-3-28_Mw7.7_station`) → `data_loader.DATA_DIR = station/<EVENT>` (`data_loader.event_dir()`); `"auto"`/ชื่อไฟล์/รหัสสถานีจะค้นในโฟลเดอร์นี้ก่อน แล้ว `station/` และโฟลเดอร์โค้ด
@@ -54,8 +56,8 @@
 
   | โฟลเดอร์ | USGS | ผลล่าสุดของระบบ |
   |---|---|---|
-  | `2025-3-28_Mw7.7_station` | Mww 7.7 สะกาย (us7000pn9s) | คลาด 58 km, Mw 7.9 |
-  | `2025-03-29_M5.9_AllTMD` | **mb 5.1** เนปิดอว์ (us7000pnkj) — ชื่อโฟลเดอร์ใช้ขนาด 5.9 ของ TMD | คลาด 24 km, Mw 5.1 |
+  | `2025-3-28_Mw7.7_station` | Mww 7.7 สะกาย (us7000pn9s) | คลาด 60 km, Mw 7.9 |
+  | `2025-03-29_M5.9_AllTMD` | **mb 5.1** เนปิดอว์ (us7000pnkj) — ชื่อโฟลเดอร์ใช้ขนาด 5.9 ของ TMD | คลาด 23 km, Mw 5.1 |
   | `2025-07-29_M8.8_Russia_AllTMD` | Mww 8.8 คัมชัตกา (us6000qw60) teleseism ~7000 km | ตรวจพบ teleseism ไม่เตือน |
   | `2025-08-21_M4.6_AllTMD` | mb 4.6 นอกชายฝั่งเมียนมา | คลาด 18 km, Mw 4.9 |
   | `2026-05-18_M5.2_AllTMD` | Mww 5.2 ชายฝั่งเมียนมา (us6000syg0) | คลาด 8 km, Mw 5.2 |

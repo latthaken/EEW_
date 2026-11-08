@@ -31,6 +31,7 @@ import run_magnitude as RM
 import run_travel_time as RTT
 import travel_time as TT
 import intensity as INT
+from epicenter import azimuthal_gap, geiger_locate_2layer
 from signal_utils import haversine_km, acc_to_vel, remove_offset
 
 try:
@@ -323,39 +324,88 @@ def build_sites(res):
 # ======================================================================
 #  ขั้น 2  จำลองเวลาจริง
 # ======================================================================
-def magnitude_at(res, t):
-    """ขนาดหลักจากข้อมูลที่มาถึงสถานีแล้ว ณ เวลา t (epoch)  -> (pick, reliability) หรือ (None, None)"""
-    T0 = res["hypo"]["origin_time"]
+_PICK_KEYS = {"P": ("tp", "wp"), "S": ("ts", "ws"), "Lg": ("tlg", "wlg")}
+
+
+def location_at(res, t, state):
+    """
+    ตำแหน่งจากคลื่นที่มาถึงแล้ว ณ เวลา t (ต้องมีคลื่น P อย่างน้อย 3 สถานี)  ยังหาไม่ได้ = None
+    ตำแหน่งที่ใส่เอง (ไม่มี locator_picks) ใช้ค่าเดิมตลอด
+    state : เก็บผลรอบก่อน หาใหม่เมื่อมี pick เพิ่ม และใช้เป็นจุดเริ่มต้นของ Geiger
+    """
+    picks = res["hypo"].get("locator_picks")
+    if not picks:
+        return res["hypo"]
+    ready = [p for p in picks if p["time"] + RTT.PROCESSING_DELAY_S <= t]
+    if sum(p["phase"] == "P" for p in ready) < 3:
+        return None
+    if state.get("n") == len(ready):
+        return state["loc"]
+    stations = {}
+    for p in ready:
+        d = stations.setdefault(p["code"], dict(code=p["code"], lat=p["lat"], lon=p["lon"]))
+        tk, wk = _PICK_KEYS[p["phase"]]
+        d[tk], d[wk] = p["time"], p["weight"]
+    prev = state.get("loc")
+    try:
+        loc = geiger_locate_2layer(list(stations.values()), fix_depth=RM.DEPTH_KM,
+                                   init=(prev["lat"], prev["lon"]) if prev else None)
+    except (ValueError, np.linalg.LinAlgError):                  # หาไม่ได้รอบนี้ ใช้ผลรอบก่อน
+        loc = prev
+    state.update(n=len(ready), loc=loc)
+    return loc
+
+
+def magnitude_at(res, t, loc):
+    """
+    ขนาดหลัก ณ เวลา t (epoch) จากข้อมูลที่มาถึงสถานีแล้ว และระยะจากตำแหน่ง loc ของเวลานั้น
+    Pd, τc และ Vmax คำนวณไว้แล้วจากข้อมูลจริง จึงคำนวณเฉพาะส่วนที่ขึ้นกับระยะใหม่
+    -> (pick, reliability) หรือ (None, None)
+    """
     sts = []
     for st in res["stations"]:
-        mags = {k: v for k, v in st["mags"].items() if v and v.get("valid")
-                and RTT.magnitude_ready_time(st, k, T0) + RTT.PROCESSING_DELAY_S <= t}
-        sts.append(dict(st, mags=mags, w={}))
+        delta = float(haversine_km(loc["lat"], loc["lon"], st["lat"], st["lon"]))
+        here = dict(st, delta=delta, depth=loc["depth"], w={})
+        mags = {}
+        for k, v in st["mags"].items():
+            if not v or not v.get("valid"):
+                continue
+            if RTT.magnitude_ready_time(here, k, loc["origin_time"]) + RTT.PROCESSING_DELAY_S > t:
+                continue
+            if k == "Mw_P":
+                R = float(np.hypot(delta, loc["depth"]))
+                mags[k] = dict(v, mag=0.5 * (float(M.magnitude_from_pd(v["pd_cm"], R)) + v["m_tc"]))
+            elif 2.0 <= delta / M.KM_PER_DEG <= 160.0:           # Ms_BB ใช้ได้เฉพาะช่วงระยะนี้
+                mags[k] = dict(v, mag=float(M.msbb_from_velocity(v["vmax_nm_s"], delta)))
+        here["mags"] = mags
+        sts.append(here)
     with contextlib.redirect_stdout(io.StringIO()):
         net = M.network_by_type(sts)
         pick = M.choose_preferred(net)
     if pick is None:
         return None, None
     used = [s for s in sts if s["w"].get(pick["type"], 0) > 0]
-    rel = M.reliability(pick, net, used, res.get("gap"), True)
+    gap = azimuthal_gap(loc["lat"], loc["lon"], used) if len(used) >= 2 else 360.0
+    rel = M.reliability(pick, net, used, gap, True)
     return pick, rel
 
 
 def simulate(res, stages, sites):
     hypo = res["hypo"]
-    hp = hypo.get("hypo_p") or hypo
-    t_final_loc = next((g["time"] for g in stages if g["name"].startswith("ขั้น 2")), stages[0]["time"])
     t_end = max(stages[-1]["time"], max(s["t_lg"] for s in sites)) + UPDATE_INTERVAL_S
     times = sorted(set(np.arange(stages[0]["time"], t_end, UPDATE_INTERVAL_S).tolist()
                        + [g["time"] for g in stages]))
     updates, last_key = [], None
+    state = {}
     for s in sites:
-        s.update(alert=None, upgrade=None)
+        s.update(alert=None, upgrade=None, alert_no_tele=None)
     for t in times:
-        pick, rel = magnitude_at(res, t)
+        loc = location_at(res, t, state)
+        if loc is None:
+            continue
+        pick, rel = magnitude_at(res, t, loc)
         if pick is None:
             continue
-        loc = hypo if t >= t_final_loc else hp
         unc = rel[2]
         preds = {}
         for s in sites:
@@ -366,14 +416,20 @@ def simulate(res, stages, sites):
         n_obs = cm["n"] if cm else 0
         corrs = {s["name"]: site_corr(cm, s, preds[s["name"]]["R"]) for s in sites}
         corr = float(np.median(list(corrs.values()))) if corrs else 0.0
-        key = (pick["type"], round(pick["mag"], 1), loc is hypo, (cm or {}).get("method"), round(corr, 1))
+        key = (pick["type"], round(pick["mag"], 1), round(loc["lat"], 1), round(loc["lon"], 1),
+               (cm or {}).get("method"), round(corr, 1))
+        nb = loc.get("n_by_phase") or {}
         row = dict(t=t, type=pick["type"], M=pick["mag"], unc=unc, level=rel[0], corr=corr, n_obs=n_obs,
-                   method=method_text(cm),
-                   loc="สุดท้าย (P+S+Lg)" if loc is hypo else "คลื่น P อย่างเดียว", pred={})
+                   method=method_text(cm), lat=loc["lat"], lon=loc["lon"],
+                   loc=f"P {nb.get('P', 0)} S {nb.get('S', 0)} Lg {nb.get('Lg', 0)}" if nb else "ค่าที่ใส่เอง", pred={})
         for s in sites:
             p = preds[s["name"]]
             mmi = float(np.clip(p["mmi"] + corrs[s["name"]], 1.0, 10.0))
             lv, name = INT.alert_level(pick["mag"], mmi)
+            if lv > 0 and s["alert_no_tele"] is None:           # ถ้ายังไม่รู้ว่าเป็น teleseism จะเตือนเมื่อไร
+                s["alert_no_tele"] = dict(t=t, level=lv, mmi=mmi, M=pick["mag"])
+            elif s["alert_no_tele"] is not None and lv > s["alert_no_tele"]["level"]:
+                s["alert_no_tele"]["level"] = lv
             if RM.is_teleseism(hypo):                           # แผ่นดินไหวไกลมาก: ตำแหน่ง/MMI ใช้ไม่ได้ ไม่แจ้งเตือน
                 lv, name = 0, "ไม่แจ้ง (teleseism)"
             row["pred"][s["name"]] = (mmi, lv)
@@ -599,7 +655,7 @@ def public_report(res, sites):
     line = "=" * 70
     pos, src = RM.location_lines(hypo)
     print(line)
-    print(f"  ประมาณความรุนแรงแผ่นดินไหว  (ข้อมูลเบื้องต้นจากระบบอัตโนมัติ)")
+    print("  ประมาณความรุนแรงแผ่นดินไหว  (ข้อมูลเบื้องต้นจากระบบอัตโนมัติ)")
     print(line)
     rel = "ต่ำ (teleseism: ขนาดต่ำกว่าจริงมาก)" if RM.is_teleseism(hypo) else res["reliability"][0]
     print(f"  ขนาด (Mw) : {RM.mw_text(pick)}  ({M.size_class(pick['mag'])})   ความน่าเชื่อถือ {rel}")

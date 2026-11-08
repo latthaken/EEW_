@@ -167,6 +167,10 @@ def locate(paths, profile):
             ((q["code"], ph, q["picks"][ph]["time"], q["lat"], q["lon"])
              for q in res["stations"] for ph in q["use"] if ph in q["picks"]), key=lambda x: x[2])
         hypo["hypo_p"] = res.get("hypo_p")
+        # pick พร้อมน้ำหนัก: run_intensity.simulate ใช้หาตำแหน่งจากคลื่นที่มาถึงแล้ว ณ แต่ละเวลา
+        hypo["locator_picks"] = [dict(code=q["code"], lat=q["lat"], lon=q["lon"], phase=ph,
+                                      time=q["picks"][ph]["time"], weight=q["picks"][ph]["weight"])
+                                 for q in res["stations"] for ph in q["use"] if ph in q["picks"]]
         for line in res["log"]:
             if line.startswith("⚠"):
                 print(line)

@@ -82,6 +82,21 @@ def _folder(ev):
     return os.path.join(CODE_DIR, "station", f)
 
 
+def _add_error(r, name, pairs):
+    """ความคลาดของ MMI ที่ทำนายได้ ณ เวลาที่ต้องตัดสินใจ: pairs = [(MMI วัดได้, MMI ทำนาย)]"""
+    if pairs:
+        e = np.array([o - p for o, p in pairs])
+        r.update({f"{name}_n": len(e), f"{name}_bias": float(e.mean()), f"{name}_rmse": float(np.sqrt(np.mean(e ** 2)))})
+
+
+def _add_lead(r, name, alerts):
+    """เวลาเตือนล่วงหน้าก่อนคลื่น S และ Lg  (ค่าลบ = คลื่นมาถึงก่อนคำเตือน)"""
+    if alerts:
+        s, lg = np.array([a["lead_s"] for a in alerts]), np.array([a["lead_lg"] for a in alerts])
+        r.update({f"{name}_n": len(s), f"{name}_s_med": float(np.median(s)), f"{name}_lg_med": float(np.median(lg)),
+                  f"{name}_s_pos": int((s > 0).sum()), f"{name}_lg_pos": int((lg > 0).sum())})
+
+
 def run_event(ev):
     folder = _folder(ev)
     if not os.path.isdir(folder):
@@ -136,7 +151,19 @@ def run_event(ev):
     strong = [s for s in st if (RI.obs_mmi(s) or 0) >= 3.5]
     r.update(n_alert=len(app), n_public=len(pub), n_obs_ge3=len(felt), n_obs_ge4=len(strong),
              false_public=len([s for s in pub if RI.obs_mmi(s) is not None and RI.obs_mmi(s) < 2.5]),
+             unverified_public=len([s for s in pub if RI.obs_mmi(s) is None]),   # ไม่ผ่าน QC จึงยืนยันไม่ได้ว่าเตือนถูกหรือผิด
              missed=len([s for s in strong if not s.get("alert")]))
+    # เวลาตัดสินว่าเป็น teleseism ยังใช้ผลสุดท้าย จึงนับด้วยว่าถ้ายังไม่รู้ จะเตือนกี่สถานี
+    r["no_tele_alert"] = len([s for s in st if s.get("alert_no_tele")])
+    r["no_tele_public"] = len([s for s in st if (s.get("alert_no_tele") or {}).get("level") == 2])
+    if not r["teleseism"] and updates:                       # teleseism: ตำแหน่ง/MMI ใช้ไม่ได้ จึงไม่วัด
+        first = updates[0]["pred"]
+        if ev.get("lat") is not None:
+            r["first_loc_err_km"] = float(haversine_km(updates[0]["lat"], updates[0]["lon"], ev["lat"], ev["lon"]))
+        _add_error(r, "first", [(RI.obs_mmi(s), first[s["name"]][0]) for s in ok if s["name"] in first])
+        _add_error(r, "alert", [(RI.obs_mmi(s), s["alert"]["mmi"]) for s in ok if s.get("alert")])
+        _add_lead(r, "lead", [s["alert"] for s in app])
+        _add_lead(r, "strong_lead", [s["alert"] for s in strong if s.get("alert")])
     return r
 
 
@@ -163,7 +190,8 @@ def main():
         print(f"   MMI ก่อนปรับ bias {_f(r.get('mmi_bias'), '+.2f')} RMSE {_f(r.get('mmi_rmse'), '.2f')}"
               f"   หลังปรับ (LOO) {_f(r.get('mmi_loo'), '.2f')}   วัดได้สูงสุด {_f(r.get('mmi_obs_max'), '.1f')}")
         print(f"   แจ้งเตือน {r['n_alert']} สถานี (สาธารณะ {r['n_public']})  สั่นจริง >= III {r['n_obs_ge3']}"
-              f"  >= IV {r['n_obs_ge4']}  เตือนสาธารณะแต่สั่น < III {r['false_public']}  ไม่ได้เตือนแต่ >= IV {r['missed']}")
+              f"  >= IV {r['n_obs_ge4']}  เตือนสาธารณะแต่สั่น < III {r['false_public']}"
+              f"  เตือนสาธารณะแต่ไม่ผ่าน QC {r['unverified_public']}  ไม่ได้เตือนแต่ >= IV {r['missed']}")
         far = r.get("dist_min_km", 0) > MAX_REGIONAL_KM
         if far and r["n_alert"]:
             print("   ⚠ แผ่นดินไหวไกลมาก (teleseism) แต่ระบบแจ้งเตือน")
@@ -174,7 +202,7 @@ def main():
 
     print("\n" + "=" * 100)
     print(f"{'เหตุการณ์':<28}{'ตำแหน่ง km':>11}{'T0 s':>7}{'Mw จริง':>8}{'Mw แรก':>8}{'Mw สุดท้าย':>11}"
-          f"{'MMI bias':>9}{'RMSE':>6}{'LOO':>6}{'เตือนผิด':>9}")
+          f"{'MMI bias':>9}{'RMSE':>6}{'LOO':>6}{'เตือนผิด':>9}{'ไม่ผ่าน QC':>11}")
     for r in rows:
         if r["status"] != "ok":
             print(f"{r['event'][:27]:<28}  {r['status']}")
@@ -182,7 +210,22 @@ def main():
         print(f"{r['event'][:27]:<28}{_f(r.get('loc_err_km'), '11.0f')}{_f(r.get('t0_err_s'), '+7.1f')}"
               f"{_f(r.get('ref_mw'), '8.1f')}{_f(r.get('M_first'), '8.1f')}{r['M']:11.1f}"
               f"{_f(r.get('mmi_bias'), '+9.2f')}{_f(r.get('mmi_rmse'), '6.2f')}{_f(r.get('mmi_loo'), '6.2f')}"
-              f"{r['false_public']:9d}")
+              f"{r['false_public']:9d}{r['unverified_public']:11d}")
+    print("\nการทำนาย ณ เวลาที่ต้องตัดสินใจ (MMI วัดได้ − MMI ทำนาย  เฉพาะสถานีที่ผ่าน QC  teleseism ไม่วัด)")
+    print(f"{'เหตุการณ์':<28}{'รอบแรก n':>9}{'bias':>7}{'RMSE':>6}{'ตอนเตือน n':>11}{'bias':>7}{'RMSE':>6}{'สุดท้าย RMSE':>13}")
+    for r in rows:
+        if r.get("status") == "ok" and not r["teleseism"]:
+            print(f"{r['event'][:27]:<28}{_f(r.get('first_n'), '9d')}{_f(r.get('first_bias'), '+7.2f')}{_f(r.get('first_rmse'), '6.2f')}"
+                  f"{_f(r.get('alert_n'), '11d')}{_f(r.get('alert_bias'), '+7.2f')}{_f(r.get('alert_rmse'), '6.2f')}"
+                  f"{_f(r.get('mmi_rmse'), '13.2f')}")
+    print("\nเวลาเตือนล่วงหน้าของสถานีที่ได้รับคำเตือน (s, มัธยฐาน)  ทันก่อนคลื่น = จำนวนสถานีที่เตือนก่อนคลื่นมาถึง")
+    print(f"{'เหตุการณ์':<28}{'เตือน n':>8}{'ก่อน S':>8}{'ทัน S':>7}{'ก่อน Lg':>9}{'ทัน Lg':>8}{'MMI>=IV n':>10}{'ก่อน S':>8}{'ทัน S':>7}")
+    for r in rows:
+        if r.get("status") == "ok" and not r["teleseism"]:
+            print(f"{r['event'][:27]:<28}{_f(r.get('lead_n'), '8d')}{_f(r.get('lead_s_med'), '+8.0f')}{_f(r.get('lead_s_pos'), '7d')}"
+                  f"{_f(r.get('lead_lg_med'), '+9.0f')}{_f(r.get('lead_lg_pos'), '8d')}{_f(r.get('strong_lead_n'), '10d')}"
+                  f"{_f(r.get('strong_lead_s_med'), '+8.0f')}{_f(r.get('strong_lead_s_pos'), '7d')}")
+
     print("\nความคลาดของขนาดแต่ละชนิด (Mw ของระบบ − Mw จริง ก่อนใส่ค่าปรับเครือข่ายไทย)")
     types = list(M.TYPES)
     print(f"{'เหตุการณ์':<28}" + "".join(f"{t:>8}" for t in types))

@@ -5,8 +5,8 @@ p_wave.py
 
 ขั้น 1  Detection
   1.1 กรองสัญญาณ band-pass
-  1.2 Characteristic Function ของ Allen (1978)
-  1.3 STA/LTA trigger (ต้องเกิน threshold ต่อเนื่อง เพื่อกัน spike ของ noise)
+  1.2 Characteristic Function : CF = x^2 (Dai et al., 2023)
+  1.3 STA/LTA trigger ตาม Dai et al. (2023) (ต้องเกิน threshold ต่อเนื่อง เพื่อกัน spike ของ noise)
 
 ขั้น 2  Onset refinement + คุณภาพ pick
   2.1 ปรับเวลาให้แม่นด้วย AIC picker (Maeda, 1985) 2 รอบ:
@@ -51,13 +51,9 @@ P_SUSTAIN_RATIO = _cfg("P_SUSTAIN_RATIO", 2.0)    # RMS ช่วงนั้น
 # ======================================================================
 #  ขั้น 1  Detection
 # ======================================================================
-def allen_cf(x, K=None):
-    """CF(i) = x(i)^2 + K * (x(i) - x(i-1))^2"""
-    x = np.asarray(x, dtype=float)
-    dx = np.diff(x, prepend=x[0])
-    if K is None:
-        K = np.sum(np.abs(x)) / max(np.sum(np.abs(dx)), 1e-12)
-    return x ** 2 + K * dx ** 2
+def energy_cf(x):
+    """CF(i) = x(i)^2  (Dai et al., 2023)"""
+    return np.asarray(x, dtype=float) ** 2
 
 
 LTA_MIN_SEC = getattr(C, "LTA_MIN_SEC", 10.0)
@@ -227,7 +223,7 @@ def detect_p_wave(z, fs, start_time=0.0, sta_sec=C.P_STA_SEC, lta_sec=C.P_LTA_SE
 
     # ---- ขั้น 1  Detection ----
     zf = bandpass(z, fs, *band) if band else z
-    ratio = sta_lta(allen_cf(zf), fs, sta_sec, lta_sec)
+    ratio = sta_lta(energy_cf(zf), fs, sta_sec, lta_sec)
     trig, n_burst = first_real_trigger(zf, ratio, fs, threshold, int(min_trigger_sec * fs))
     if trig is None:
         return {"detected": False, "max_ratio": float(ratio.max()), "ratio": ratio, "n_burst": n_burst}
@@ -299,7 +295,7 @@ def pick_p_window(z, fs, rec_t0, t_pred, half_win=10.0, max_weight=3, sta_sec=C.
     s1 = min(i_pred + w + int((aic_post_sec + 5) * fs), len(z))
     seg = z[s0:s1]
     zf = bandpass(seg, fs, *band) if band else seg
-    ratio = sta_lta(allen_cf(zf), fs, sta_sec, lta_sec)
+    ratio = sta_lta(energy_cf(zf), fs, sta_sec, lta_sec)
     i0, i1 = max(i_pred - w - s0, 0), min(i_pred + w - s0, len(zf))
     if i1 - i0 < 10:
         return None
