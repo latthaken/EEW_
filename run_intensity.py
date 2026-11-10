@@ -31,7 +31,8 @@ import run_magnitude as RM
 import run_travel_time as RTT
 import travel_time as TT
 import intensity as INT
-from epicenter import azimuthal_gap, geiger_locate_2layer
+import pipeline as PL
+from epicenter import azimuthal_gap, geiger_locate_2layer, phase_travel_time
 from signal_utils import haversine_km, acc_to_vel, remove_offset
 
 try:
@@ -74,7 +75,9 @@ TARGET_SITES = [
 ]
 ALERT_STATIONS = True         # แจ้งเตือนที่ตำแหน่งสถานีด้วย
 
-UPDATE_INTERVAL_S = 5.0       # ระบบอัปเดตขนาด/ความรุนแรงทุกกี่วินาที
+SHEAR_WAIT_S = 10.0           # รอคลื่นเฉือนเลยเวลาที่คาดเท่านี้ (เท่าหน้าต่าง pick) ก่อนนับว่าไม่พบ
+PUBLIC_MIN_SHEAR = 2          # เตือนสาธารณะเมื่อพบคลื่นเฉือนตรงเวลาที่คาดอย่างน้อยเท่านี้ สถานี
+UPDATE_INTERVAL_S = 5.0      # ระบบอัปเดตขนาด/ความรุนแรงทุกกี่วินาที
 # ปรับค่าทำนายด้วยความรุนแรงที่สถานีวัดได้แล้ว (แนวคิดเดียวกับ ShakeMap / PLUM): เมื่อสถานีอย่างน้อย
 # OBS_MIN_STATIONS แห่งสั่นแรงสุดผ่านไปแล้ว ใช้ค่ากลางของ (MMI วัด − MMI ทำนาย) ปรับตำแหน่งที่คลื่นยังไม่ถึง
 USE_OBS_CORRECTION = True
@@ -356,6 +359,31 @@ def location_at(res, t, state):
     return loc
 
 
+def shear_check(res, t, loc):
+    """
+    คลื่นเฉือน (Lg, โหมด local = S) ตรงเวลาที่ตำแหน่ง loc ทำนายหรือไม่ ณ เวลา t
+    -> (จำนวนสถานีที่ถึงเวลาคาดแล้ว, จำนวนที่พบ)  ตำแหน่งที่ใส่เอง = None
+    แผ่นดินไหวไกลมากไม่มีคลื่น Lg ของเปลือกโลกมาตามเวลาที่ตำแหน่งใกล้เครือข่ายทำนาย
+    """
+    picks = res["hypo"].get("locator_picks")
+    if not picks:
+        return None
+    delay = RTT.PROCESSING_DELAY_S
+    shear = {p["code"]: p for p in picks if p["phase"] != "P"}
+    phase = "Lg" if any(p["phase"] == "Lg" for p in shear.values()) else "S"
+    due = found = 0
+    for p in picks:
+        if p["phase"] != "P" or p["time"] + delay > t:
+            continue
+        delta = float(haversine_km(loc["lat"], loc["lon"], p["lat"], p["lon"]))
+        expected = loc["origin_time"] + float(phase_travel_time(delta, loc["depth"], phase))
+        if expected + SHEAR_WAIT_S + delay <= t:
+            due += 1
+            q = shear.get(p["code"])
+            found += q is not None and q["time"] + delay <= t
+    return due, found
+
+
 def magnitude_at(res, t, loc):
     """
     ขนาดหลัก ณ เวลา t (epoch) จากข้อมูลที่มาถึงสถานีแล้ว และระยะจากตำแหน่ง loc ของเวลานั้น
@@ -397,8 +425,10 @@ def simulate(res, stages, sites):
                        + [g["time"] for g in stages]))
     updates, last_key = [], None
     state = {}
+    tele_cfg = PL._cfg(None)
+    res["tele_detect_t"] = None
     for s in sites:
-        s.update(alert=None, upgrade=None, alert_no_tele=None)
+        s.update(alert=None, upgrade=None)
     for t in times:
         loc = location_at(res, t, state)
         if loc is None:
@@ -407,6 +437,11 @@ def simulate(res, stages, sites):
         if pick is None:
             continue
         unc = rel[2]
+        shear = shear_check(res, t, loc)
+        if (shear and res["tele_detect_t"] is None and shear[0] >= tele_cfg["tele_min_p"]
+                and shear[1] / shear[0] < tele_cfg["tele_lg_frac"]):
+            res["tele_detect_t"] = t                            # ไม่พบคลื่นเฉือนตามเวลาที่คาด = teleseism
+        public_ok = shear is None or shear[1] >= PUBLIC_MIN_SHEAR
         preds = {}
         for s in sites:
             d = float(haversine_km(loc["lat"], loc["lon"], s["lat"], s["lon"]))
@@ -425,12 +460,12 @@ def simulate(res, stages, sites):
         for s in sites:
             p = preds[s["name"]]
             mmi = float(np.clip(p["mmi"] + corrs[s["name"]], 1.0, 10.0))
-            lv, name = INT.alert_level(pick["mag"], mmi)
-            if lv > 0 and s["alert_no_tele"] is None:           # ถ้ายังไม่รู้ว่าเป็น teleseism จะเตือนเมื่อไร
-                s["alert_no_tele"] = dict(t=t, level=lv, mmi=mmi, M=pick["mag"])
-            elif s["alert_no_tele"] is not None and lv > s["alert_no_tele"]["level"]:
-                s["alert_no_tele"]["level"] = lv
-            if RM.is_teleseism(hypo):                           # แผ่นดินไหวไกลมาก: ตำแหน่ง/MMI ใช้ไม่ได้ ไม่แจ้งเตือน
+            # Mw_P ช่วงแรกคลาดได้มาก: เตือนสาธารณะเมื่อขนาดหักช่วงคลาดเคลื่อนแล้วยังถึงเกณฑ์
+            m_public = pick["mag"] - unc if pick["type"] == "Mw_P" else None
+            if not public_ok:                                   # ยังไม่ยืนยันด้วยคลื่นเฉือน: เตือนได้แค่ระดับแอป
+                m_public = -np.inf
+            lv, name = INT.alert_level(pick["mag"], mmi, m_public)
+            if res["tele_detect_t"] is not None:                # แผ่นดินไหวไกลมาก: ตำแหน่ง/MMI ใช้ไม่ได้ หยุดแจ้งเตือน
                 lv, name = 0, "ไม่แจ้ง (teleseism)"
             row["pred"][s["name"]] = (mmi, lv)
             info = dict(t=t, M=pick["mag"], type=pick["type"], mmi=mmi, level=lv, name=name, corr=corrs[s["name"]],
@@ -658,7 +693,7 @@ def public_report(res, sites):
     print("  ประมาณความรุนแรงแผ่นดินไหว  (ข้อมูลเบื้องต้นจากระบบอัตโนมัติ)")
     print(line)
     rel = "ต่ำ (teleseism: ขนาดต่ำกว่าจริงมาก)" if RM.is_teleseism(hypo) else res["reliability"][0]
-    print(f"  ขนาด (Mw) : {RM.mw_text(pick)}  ({M.size_class(pick['mag'])})   ความน่าเชื่อถือ {rel}")
+    print(f"  ขนาด ({M.MW_LABEL}) : {RM.mw_text(pick)}  ({M.size_class(pick['mag'])})   ความน่าเชื่อถือ {rel}")
     print(f"  ที่มา      : {RM.mw_source(pick)}")
     print(f"  เวลาเกิด   : {RM.thai_time(hypo['origin_time'])} (เวลาประเทศไทย)")
     print(f"  ตำแหน่ง    : {pos}")
@@ -840,7 +875,7 @@ def plot_alert(res, sites, out="intensity_alert.png"):
     ax.plot([], [], "|", color="#ff7f0e", mew=2, ms=12, label="คลื่น Lg มาถึง")
     ax.legend(loc="lower right", fontsize=9)
     p = res["preferred"]
-    ax.set_title(f"เวลาแจ้งเตือนเทียบกับเวลาคลื่นมาถึง   Mw {p['mag']:.1f} (จาก {p['type']})   สีแถบ = MMI ที่คาด")
+    ax.set_title(f"เวลาแจ้งเตือนเทียบกับเวลาคลื่นมาถึง   {M.MW_LABEL} {p['mag']:.1f} (จาก {p['type']})   สีแถบ = MMI ที่คาด")
     ax.grid(axis="x", alpha=0.3)
     fig.tight_layout()
     fig.savefig(out, dpi=120)
@@ -883,7 +918,7 @@ def plot_distance(res, sites, out="intensity_distance.png"):
     ax.set_xlim(0, dmax)
     ax.set_xlabel("ระยะจากจุดเหนือศูนย์กลาง (km)")
     ax.set_ylabel("MMI")
-    ax.set_title(f"ความรุนแรงกับระยะทาง   Mw {p['mag']:.1f} (จาก {p['type']})")
+    ax.set_title(f"ความรุนแรงกับระยะทาง   {M.MW_LABEL} {p['mag']:.1f} (จาก {p['type']})")
     ax.grid(alpha=0.3)
     ax.legend(loc="upper right", fontsize=8)
     fig.tight_layout()
@@ -933,7 +968,7 @@ def make_map(res, sites, out=MAP_FILE):
         epi = dict(lat=h["lat"], lon=h["lon"], popup=_epi_html(res))
         note = (f"วงกลม = ขอบเขตที่คาดว่าสั่นถึงแต่ละระดับ (Vs30 {vs_ring:.0f} m/s"
                 + (f", ปรับจากสถานี {corr:+.1f} MMI" if corr else "") + ")")
-        html = make_mmi_map(pts, out, epi, rings, rupture=rupture_info(res), title=f"ความรุนแรงแผ่นดินไหว (MMI)  Mw {p['mag']:.1f}", note=note)
+        html = make_mmi_map(pts, out, epi, rings, rupture=rupture_info(res), title=f"ความรุนแรงแผ่นดินไหว (MMI)  {M.MW_LABEL} {p['mag']:.1f}", note=note)
         if html:
             return html
     return _make_map_leaflet(res, sites, out)
@@ -941,7 +976,7 @@ def make_map(res, sites, out=MAP_FILE):
 
 def _epi_html(res):
     h, p = res["hypo"], res["preferred"]
-    return (f"<b>จุดศูนย์กลาง</b><br>Mw {p['mag']:.1f} (จาก {p['type']}) {M.size_class(p['mag'])}<br>"
+    return (f"<b>จุดศูนย์กลาง</b><br>{M.MW_LABEL} {p['mag']:.1f} (จาก {p['type']}) {M.size_class(p['mag'])}<br>"
             f"{RM.thai_time(h['origin_time'])}<br>{RM.location_lines(h)[0]}<br>{RM.location_lines(h)[1]}")
 
 
@@ -1007,13 +1042,13 @@ def _make_map_leaflet(res, sites, out=MAP_FILE):
                         romo=(INT.mmi_class(obs_mmi(s))[1] if obs_mmi(s) is not None else None)))
     data = dict(
         epi=dict(lat=h["lat"], lon=h["lon"],
-                 html=f"<b>จุดศูนย์กลาง</b><br>Mw {p['mag']:.1f} (จาก {p['type']}) {M.size_class(p['mag'])}<br>"
+                 html=f"<b>จุดศูนย์กลาง</b><br>{M.MW_LABEL} {p['mag']:.1f} (จาก {p['type']}) {M.size_class(p['mag'])}<br>"
                       f"{RM.thai_time(T0)}<br>{RM.location_lines(h)[1]}"),
         pts=pts, rings=[dict(k=k, r=r, rom=INT.MMI_TABLE[k][0]) for k, r in rings],
         colors={str(k): c for k, c in MMI_COLORS.items()},
         legend=[dict(k=k, rom=INT.MMI_TABLE[k][0], shake=INT.MMI_TABLE[k][1], dmg=INT.MMI_TABLE[k][2])
                 for k in range(1, 11) if k != 2],
-        title=f"ความรุนแรงแผ่นดินไหว (MMI)  Mw {p['mag']:.1f}",
+        title=f"ความรุนแรงแผ่นดินไหว (MMI)  {M.MW_LABEL} {p['mag']:.1f}",
         note=(f"วงกลม = ขอบเขตที่คาดว่าสั่นถึงแต่ละระดับ (Vs30 {vs_ring:.0f} m/s"
               + (f", ปรับจากสถานี {corr:+.1f} MMI" if corr else "") + ")"))
     html = _MAP_TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False))
@@ -1380,7 +1415,7 @@ def plot_mmi_map(res, sites, out=MMI_MAP_FILE):
         line("ระบบไม่ออกคำเตือน", 0.05)
     else:
         line("ขนาดแผ่นดินไหว", 0.03, color="#666666", fontsize=11)
-        line(f"Mw {p['mag']:.1f}" + (" ขึ้นไป" if p.get("lower_bound") else ""), 0.07, fontsize=31, fontweight="bold")
+        line(f"{M.MW_LABEL} {p['mag']:.1f}" + (" ขึ้นไป" if p.get("lower_bound") else ""), 0.07, fontsize=31, fontweight="bold")
         line(f"จาก {p['type']}  ·  ความน่าเชื่อถือ {res['reliability'][0]}  ·  ±{res['reliability'][2]:.1f}", 0.027, fontsize=9.5, color="#666666")
     if ref and ref.get("mw") is not None:
         d = [] if tele else [f"ต่าง {p['mag'] - ref['mw']:+.1f}"]
@@ -1479,7 +1514,7 @@ def make_station_map(res, sites, out=STATION_MAP_FILE):
                         sensor=sensor_key(s), popup="<br>".join(rows)))
     epi = dict(lat=h["lat"], lon=h["lon"], popup=_epi_html(res))
     title = "ระดับความรุนแรงแผ่นดินไหว"
-    sub = f"{RM.thai_time(h['origin_time'])}   Mw {p['mag']:.1f} (จาก {p['type']})"
+    sub = f"{RM.thai_time(h['origin_time'])}   {M.MW_LABEL} {p['mag']:.1f} (จาก {p['type']})"
     try:
         from map_plot import make_station_mmi_map
     except (ImportError, AttributeError):

@@ -3,7 +3,7 @@ run_travel_time.py
 คำนวณเวลาที่คลื่น P, S และ Lg เดินทางจากจุดศูนย์กลางถึงตำแหน่งของเรา และเวลาเตือนล่วงหน้า (Lead time)
 ใช้ผลชุดเดียวกับ run_magnitude.py / pipeline.py (ตำแหน่ง เวลาเกิด เวลาคลื่นของแต่ละสถานี และขนาดหลัก)
 
-  1) ตำแหน่ง + เวลาเกิด T0 : pipeline.py คำนวณจากคลื่น P + S + Lg ของทุกสถานี   (หรือใส่ EPICENTER เอง)
+  1) ตำแหน่ง + เวลาเกิด T0 : pipeline.py คำนวณจากคลื่น P + Lg ของทุกสถานี   (หรือใส่ EPICENTER เอง)
   2) ระยะทาง               : Δ = Haversine(จุดศูนย์กลาง, ตำแหน่ง)
   3) เวลาเดินทาง (โลก 2 ชั้น เหมือนที่ใช้หาตำแหน่ง)
         P, S : t = min( √(Δ² + h²)/V1 ,  Δ/V2 + 2H·√(1/V1² − 1/V2²) )     (Pg/Pn, Sg/Sn)
@@ -154,7 +154,7 @@ def system_stages(res):
             ready = max(magnitude_ready_time(st, t, T0) for st in used)
             out.append(dict(name=f"ขั้น 3 ขนาดหลัก ({t})", time=ready + PROCESSING_DELAY_S,
                             how=f"ข้อมูลที่ {t} ต้องใช้ครบ {len(used)} สถานี + ประมวลผล {PROCESSING_DELAY_S:.0f} s",
-                            note=f"Mw {pick['mag']:.1f}"))
+                            note=f"{RM.M.MW_LABEL} {pick['mag']:.1f}"))
     return out
 
 
@@ -181,7 +181,7 @@ def report(res, stages, rows):
     print(f"เวลาเกิด T0    : {fmt(T0)}")
     if res.get("preferred"):
         p, (lv, _, unc) = res["preferred"], res["reliability"]
-        print(f"ขนาดหลัก       : Mw {RM.mw_text(p)} ({RM.mw_source(p)})   ความน่าเชื่อถือ {lv} ±{unc:.1f}")
+        print(f"ขนาดหลัก       : {RM.M.MW_LABEL} {RM.mw_text(p)} ({RM.mw_source(p)})   ความน่าเชื่อถือ {lv} ±{unc:.1f}")
     if not hypo.get("depth_measured"):
         print(f"(คำนวณเวลาเดินทางด้วยความลึก {h:.0f} km ที่ตรึงไว้ ไม่ได้วัด)")
 

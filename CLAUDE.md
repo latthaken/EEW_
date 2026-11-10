@@ -8,10 +8,10 @@
 | ขั้น | ไฟล์หลัก | หน้าที่ |
 |---|---|---|
 | โหลดข้อมูล | `data_loader.py`, `station_db.py`, `signal_utils.py` | อ่านไฟล์ `station/<event>/<CODE>_<date>_<time>.txt`, ตาราง `stations.csv` (code,lat,lon,table,vs30), filter/haversine/azimuth |
-| 1 คลื่น P | `p_wave.py` | band-pass → CF = x² → STA/LTA (Dai et al., 2023) → AIC → ให้คะแนนคุณภาพ pick (weight 0-4) |
+| 1 คลื่น P | `p_wave.py` | band-pass → CF ของ Allen (1978) `x² + C2(Δx)²` (C2 จาก noise ต้นสัญญาณ `P_C2_NOISE_WINDOW`) → STA/LTA → AIC → ให้คะแนนคุณภาพ pick (weight 0-4) |
 | 2 คลื่น S | `s_wave.py` | pick คลื่น S / Lg ในหน้าต่างรอบเวลาที่คาด บนแกน R/T ด้วย AIC |
 | 3 ตำแหน่ง | `epicenter.py`, `pipeline.py` | grid search จากเวลา P + Lg, Geiger (ทรงกลม + โลก 2 ชั้น Pg/Pn/Sg/Sn/Lg), association, วนซ้ำจนนิ่ง, `teleseism_check`, `refine_depth` |
-| 4 ขนาด | `magnitude.py` | Mw_P (Pd + τc) ช่วงแรก, Ms_BB แปลงเป็น Mw เมื่อมีข้อมูล; มี Ms_BB ใช้ Ms_BB |
+| 4 ขนาด | `magnitude.py` | Mw_P (Pd + τc) ช่วงแรก, Ms_BB แปลงเป็น Mw เมื่อมีข้อมูล; มี Ms_BB ใช้ Ms_BB; แสดงเป็นค่าเทียบเท่า Mw (`MW_LABEL`) เพราะไม่ได้คำนวณโมเมนต์ |
 | 5 เวลาเดินทาง | `travel_time.py` | เวลาที่คลื่น S ถึงจุดผู้รับ + เวลาเตือนล่วงหน้า |
 | 6 ความรุนแรง | `intensity.py`, `vs30_tool.py` | IPE ของ Allen (2012) + ผลของ Vs30, MMI วัดจาก PGV ตาม Worden (2012), เกณฑ์ ShakeAlert |
 | ประกอบ | `eew_system.py` (`EEWSystem`), `main.py`, `synthetic.py` | demo แบบข้อมูลสังเคราะห์ (M6.3 เชียงราย → มธ.รังสิต) |
@@ -29,16 +29,18 @@
 ## หลักการออกแบบ
 ระบบตั้งใจใช้สูตรน้อยเพื่อให้อธิบายได้: ขนาด 2 ชนิด (Mw_P, Ms_BB), IPE สูตรเดียว, Geiger วิธีเดียว ก่อนเพิ่มสูตรใหม่ต้องแสดงด้วย `run_validation.py` ว่าดีขึ้นชัดเจน
 ห้ามตัด Lg ออกจากการหาตำแหน่ง (ทดสอบแล้วคลาดเพิ่มหลายเท่า) ต้องมีคลื่น P อย่างน้อย 3 สถานี
+โหมด regional หาตำแหน่งจาก P + Lg (`s_phases`) เฉลี่ย 4 เหตุการณ์ภูมิภาคคลาด 31 km (ทดสอบเทียบด้วย CF = x²: P+Lg 24, P+S+Lg 27, P+S 56, P 91); โหมด local ยังใช้ P + S
 
 ## การเตือนและ teleseism
 - แนวรอยแตก: `config.KNOWN_RUPTURES` จับคู่จากเวลาเกิด ใช้กับแผนที่และ MMI สุดท้าย (`RUPTURE_HINDSIGHT`) ไม่ใช้กับการจำลองแจ้งเตือน; `run_validation.py` ปิดไว้ (`USE_KNOWN_RUPTURE = False`)
-- ระดับเตือน `intensity.alert_level(M, MMI)`: 2 = สาธารณะ (M ≥ 5.0, MMI ≥ 3.5), 1 = แอป (M ≥ 4.5, MMI ≥ 2.5), 0 = ไม่แจ้ง; `run_intensity.simulate()` จำลองการอัปเดตทุก `UPDATE_INTERVAL`
+- ระดับเตือน `intensity.alert_level(M, MMI, m_public)`: 2 = สาธารณะ (M ≥ 5.0, MMI ≥ 3.5; ถ้าใช้ Mw_P ต้อง M − ±unc ≥ 5.0 และต้องพบคลื่นเฉือนตรงเวลาที่คาดอย่างน้อย 2 สถานี), 1 = แอป (M ≥ 4.5, MMI ≥ 2.5), 0 = ไม่แจ้ง; `run_intensity.simulate()` จำลองการอัปเดตทุก `UPDATE_INTERVAL`
 - `pipeline.teleseism_check` (ค่า `tele_*` ใน `DEFAULTS`): เข้า ≥ 2 จาก 3 เกณฑ์ = แผ่นดินไหวไกลมาก → ไม่เตือนทุกระดับ, การ์ดไม่แสดงตำแหน่ง/ระยะจากเมือง (`run_magnitude.is_teleseism`)
   1) v_app ของหน้าคลื่น P ≥ 15 km/s  2) พบ Lg < 35% ของสถานีที่มี P  3) เวลา Lg คลาด > 20 s
   ทดสอบแล้ว: M8.8 คัมชัตกา 3/3, เหตุการณ์ในภูมิภาคทั้ง 4 ได้ 0/3 — แก้เกณฑ์แล้วต้องรัน `run_validation.py` ดูทั้ง 5 เหตุการณ์
 - ทิศจาก plane-wave fit คลาดมาก (M8.8: 83° เทียบจริง ~35°) จึงไม่แสดงทิศในการ์ด
 - `run_validation.py`: `mmi_rmse` ใช้ผลสุดท้าย ส่วน `first_*`, `alert_*`, `lead_*` วัด ณ เวลาที่ต้องตัดสินใจ (Mw 7.7 RMSE รอบแรก 2.99 เทียบกับสุดท้าย 0.85)
-- `run_intensity.simulate` หาตำแหน่งจาก `hypo["locator_picks"]` ที่มาถึงแล้ว และคำนวณขนาดจากระยะของเวลานั้น (`location_at`, `magnitude_at`) แต่ pick, Pd/τc/Vmax, QC และการตัดสิน teleseism ยังมาจากผลสุดท้าย; `no_tele_*` นับการเตือนถ้ายังไม่รู้ว่าเป็น teleseism (M8.8: 15 สถานี)
+- `run_intensity.simulate` หาตำแหน่งจาก `hypo["locator_picks"]` ที่มาถึงแล้ว และคำนวณขนาดจากระยะของเวลานั้น (`location_at`, `magnitude_at`) แต่ pick, Pd/τc/Vmax และ QC ยังมาจากผลสุดท้าย
+- จำลองการรู้ teleseism จาก `shear_check`: สถานีที่ถึงเวลา Lg ที่คาด + 10 s อย่างน้อย `tele_min_p` และพบ < `tele_lg_frac` = หยุดเตือน (M8.8: รู้ที่ +144 s หลังคลื่น P แรก เตือนแอปไปแล้ว 25 สถานี สาธารณะ 0; ถ้า C2 คิดจากทั้งไฟล์จะไม่เข้าเกณฑ์) ความเร็วปรากฏช่วงแรกแยกไม่ได้ (M8.8 ~11, Mw 5.2 ~13 km/s) เกณฑ์ 3 ข้อของ `teleseism_check` ใช้กับผลสุดท้ายและการ์ด
 
 ## ค่าตั้งต้น
 - **`config.EVENT`** เลือกโฟลเดอร์เหตุการณ์ใน `station/` ที่สคริปต์ `run_*.py` ใช้ (ค่าตั้งต้น `2025-3-28_Mw7.7_station`) → `data_loader.DATA_DIR = station/<EVENT>` (`data_loader.event_dir()`); `"auto"`/ชื่อไฟล์/รหัสสถานีจะค้นในโฟลเดอร์นี้ก่อน แล้ว `station/` และโฟลเดอร์โค้ด
@@ -56,10 +58,10 @@
 
   | โฟลเดอร์ | USGS | ผลล่าสุดของระบบ |
   |---|---|---|
-  | `2025-3-28_Mw7.7_station` | Mww 7.7 สะกาย (us7000pn9s) | คลาด 60 km, Mw 7.9 |
+  | `2025-3-28_Mw7.7_station` | Mww 7.7 สะกาย (us7000pn9s) | คลาด 64 km, Mw 7.9 |
   | `2025-03-29_M5.9_AllTMD` | **mb 5.1** เนปิดอว์ (us7000pnkj) — ชื่อโฟลเดอร์ใช้ขนาด 5.9 ของ TMD | คลาด 23 km, Mw 5.1 |
-  | `2025-07-29_M8.8_Russia_AllTMD` | Mww 8.8 คัมชัตกา (us6000qw60) teleseism ~7000 km | ตรวจพบ teleseism ไม่เตือน |
-  | `2025-08-21_M4.6_AllTMD` | mb 4.6 นอกชายฝั่งเมียนมา | คลาด 18 km, Mw 4.9 |
+  | `2025-07-29_M8.8_Russia_AllTMD` | Mww 8.8 คัมชัตกา (us6000qw60) teleseism ~7000 km | ผลสุดท้ายตรวจพบ teleseism; การจำลองเตือนแอป 25 สถานีก่อนหยุด (สาธารณะ 0) |
+  | `2025-08-21_M4.6_AllTMD` | mb 4.6 นอกชายฝั่งเมียนมา | คลาด 30 km, Mw 4.9 |
   | `2026-05-18_M5.2_AllTMD` | Mww 5.2 ชายฝั่งเมียนมา (us6000syg0) | คลาด 8 km, Mw 5.2 |
 
   สถานี PWSA ของ Mw7.7 มีเวลาไฟล์ช้ากว่าสถานีอื่น 40 นาที (ระบบตัดออกเองด้วย `check_time_coverage`)

@@ -164,10 +164,14 @@ ALERT_LEVELS = (
 )
 
 
-def alert_level(M, mmi):
-    """ระดับการแจ้งเตือน (0 = ไม่แจ้ง, 1 = แอป, 2 = สาธารณะ) และชื่อ"""
+def alert_level(M, mmi, m_public=None):
+    """
+    ระดับการแจ้งเตือน (0 = ไม่แจ้ง, 1 = แอป, 2 = สาธารณะ) และชื่อ
+    m_public : ขนาดที่ใช้ตัดสินระดับสาธารณะ (None = ใช้ M)
+    """
     for k, (name, m_min, mmi_min) in enumerate(ALERT_LEVELS):
-        if M >= m_min and mmi >= mmi_min:
+        m = m_public if k == 0 and m_public is not None else M
+        if m >= m_min and mmi >= mmi_min:
             return 2 - k, name
     return 0, "ไม่แจ้งเตือน"
 

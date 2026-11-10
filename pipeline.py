@@ -5,7 +5,7 @@ pipeline.py
 
   ขั้น 1  อ่านข้อมูล + auto-pick คลื่น P (STA/LTA -> AIC) พร้อมคุณภาพ (weight 0-4)
   ขั้น 2  Association: ตัดสถานีที่เวลา P ขัดกับสถานีอื่น (คนละเหตุการณ์ / pick ผิดมาก)
-  ขั้น 3  ตำแหน่งเริ่มต้นจาก "P + S scan" (ไม่ต้อง pick คลื่น S ก่อน)
+  ขั้น 3  ตำแหน่งเริ่มต้นจาก "P + Lg scan" (ไม่ต้อง pick คลื่น S ก่อน)
           ลองทุกจุดบนตาราง lat/lon:  - เวลา P ของทุกสถานีต้องเข้ากัน  (บอกทิศ)
                                       - ที่เวลา P + (S-P ที่ควรเป็น) พลังงานแนวราบต้องเพิ่มขึ้น  (บอกระยะ)
           สำคัญมากเมื่อสถานีอยู่ใกล้กันและอยู่ฝั่งเดียวกัน: คลื่น P อย่างเดียวบอกระยะไม่ได้
@@ -13,7 +13,7 @@ pipeline.py
   ขั้น 5  Geiger (ทรงกลม + โลก 2 ชั้น) จากคลื่น P อย่างเดียว + ตรวจทาน  (เก็บไว้เทียบ)
   ขั้น 6  ทำนายเวลาคลื่น S และ Lg จากตำแหน่งที่ได้ แล้ว pick เฉพาะในช่วงนั้น
           บนแกน R/T ที่หมุนด้วยทิศจริง (ไม่ไปจับคลื่น P ระลอกหลังเป็นคลื่น S)
-  ขั้น 7  Geiger จาก P + S + Lg พร้อมกัน + ตรวจทาน residual แยกตามเฟส
+  ขั้น 7  Geiger จาก P + Lg (โหมด local: P + S) พร้อมกัน + ตรวจทาน residual แยกตามเฟส
   ขั้น 8  ทำขั้น 6-7 ซ้ำด้วยตำแหน่งใหม่ จนตำแหน่งนิ่ง
 
 ค่าตั้งต้นทั้งหมดอยู่ใน DEFAULTS ด้านล่าง เปลี่ยนได้โดยส่ง settings={...} หรือเพิ่มชื่อเดียวกันใน config.py
@@ -33,7 +33,7 @@ PHASE_KEYS = {"P": ("tp", "wp"), "S": ("ts", "ws"), "Lg": ("tlg", "wlg")}
 
 DEFAULTS = {
     "use_s": True,             # ใช้คลื่น S / Lg ช่วยหาตำแหน่ง
-    "s_phases": ("S", "Lg"),   # เฟสคลื่น S ที่ pick: "S" = Sg/Sn (มาถึงก่อน), "Lg"  (profile local ใช้แค่ "S")
+    "s_phases": ("Lg",),       # เฟสคลื่นเฉือนที่ใช้หาตำแหน่ง: regional ใช้ Lg  (profile local ใช้ "S")
     "fix_depth": 10.0,         # ตรึงความลึก (km)  None = หาความลึกด้วยเสมอ (ต้องมีสถานีใกล้ < ~2 เท่าความลึก)
     # หาความลึกแบบมีเงื่อนไข: ใช้ pick ชุดสุดท้ายหาความลึก แล้วรับค่าเมื่อผ่านเกณฑ์ทุกข้อ ไม่ผ่าน = ใช้ fix_depth ต่อ
     "solve_depth": True,       # False = ใช้ fix_depth เสมอ
@@ -496,12 +496,12 @@ def pick_s_all(stations, hypo, cfg, log, verbose):
                               "source": "window", "ratio": k["ratio"]}
             s["use"].add(ph)
             n[ph] += 1
-    _say(log, verbose, "Pick คลื่น S รอบเวลาที่คาด (± {:.0f} s): ".format(cfg["s_win_sec"])
+    _say(log, verbose, "Pick คลื่น {} รอบเวลาที่คาด (± {:.0f} s): ".format(" / ".join(cfg["s_phases"]), cfg["s_win_sec"])
          + ", ".join(f"{ph} {n[ph]} สถานี" for ph in cfg["s_phases"]))
 
 
 # ======================================================================
-#  ขั้น 3  P + S scan
+#  ขั้น 3  P + Lg scan
 # ======================================================================
 
 
@@ -578,19 +578,30 @@ def delta_from_differential(dt, phase="S", depth_km=10.0):
 # ======================================================================
 #  ฟังก์ชันหลัก
 # ======================================================================
+def profile_cfg(profile, settings=None):
+    """ค่าตั้งของโหมด profile  (local: Lg ยังไม่แยกจาก Sg จึงใช้ S)"""
+    cfg = _cfg(settings)
+    if profile == "local" and "s_phases" not in (settings or {}):
+        cfg["s_phases"] = ("S",)
+    return cfg
+
+
+def phases_label(cfg):
+    """เฟสที่ใช้หาตำแหน่ง เช่น "P + Lg" """
+    return " + ".join(("P",) + tuple(cfg["s_phases"])) if cfg["use_s"] else "P อย่างเดียว"
+
+
 def locate_event(specs, profile="regional", get_coords=None, settings=None, verbose=True):
     """
     specs : list ของ {"file": ไฟล์ข้อมูล, "lat"?, "lon"?}
     return dict:
-      hypo     : ผลสุดท้าย (P + S ถ้า use_s)
+      hypo     : ผลสุดท้าย (P + คลื่นเฉือน ถ้า use_s)
       hypo_p   : ผลจากคลื่น P อย่างเดียว (ไว้เทียบ)
-      start    : ผลจากขั้น 3 (P + S scan)
+      start    : ผลจากขั้น 3 (P + Lg scan)
       stations : ข้อมูลทุกสถานี (picks, use, notes, residual ...)
       log      : ข้อความทุกขั้นตอน
     """
-    cfg = _cfg(settings)
-    if profile == "local" and "s_phases" not in (settings or {}):
-        cfg["s_phases"] = ("S",)          # สถานีใกล้: Lg ยังไม่แยกจาก Sg จึง pick แค่ S
+    cfg = profile_cfg(profile, settings)
     log = []
     specs = expand_specs(specs)
     if verbose and specs:
@@ -641,7 +652,7 @@ def locate_event(specs, profile="regional", get_coords=None, settings=None, verb
     if not cfg["use_s"]:
         hypo = hypo_p if hypo_p is not None else hypo
 
-    # ---------- ขั้น 6-8  P + S + Lg ----------
+    # ---------- ขั้น 6-8  P + คลื่นเฉือน ----------
     if cfg["use_s"]:
         phases = ("P",) + tuple(cfg["s_phases"])
         hypo = start                                   # ทำนายหน้าต่าง S จากผล scan (ใช้ S ช่วยบอกระยะแล้ว)
@@ -650,7 +661,7 @@ def locate_event(specs, profile="regional", get_coords=None, settings=None, verb
             prev = hypo
             hypo, _ = review(stations, hypo, cfg, profile, phases, log, verbose)
             nb = hypo["n_by_phase"]
-            _say(log, verbose, f"ขั้น 7  Geiger (P+S) รอบ {it + 1}: lat {hypo['lat']:.3f}, lon {hypo['lon']:.3f}, "
+            _say(log, verbose, f"ขั้น 7  Geiger ({phases_label(cfg)}) รอบ {it + 1}: lat {hypo['lat']:.3f}, lon {hypo['lon']:.3f}, "
                                f"RMS {hypo['rms']:.2f} s, ใช้ P {nb['P']} / S {nb['S']} / Lg {nb['Lg']}")
             if haversine_km(prev["lat"], prev["lon"], hypo["lat"], hypo["lon"]) < 2.0 and it > 0:
                 break
@@ -800,7 +811,7 @@ def print_report(result, ref_epicenter=None, ref_origin_time=None):
     print(f"Azimuthal gap: {gap:.0f}°" + ("  ⚠ เกิน 180° สถานีอยู่ฝั่งเดียวกัน (ตำแหน่งตามแนวระยะคลาดได้มาก)"
                                           if gap > 180 else ""))
 
-    rows = [("P + S (ผลสุดท้าย)", hypo), ("P + S scan (ขั้น 3)", result.get("start")),
+    rows = [("ผลสุดท้าย", hypo), ("P + Lg scan (ขั้น 3)", result.get("start")),
             ("P อย่างเดียว", result.get("hypo_p"))]
     if ref_epicenter is not None:
         la, lo, name = ref_epicenter

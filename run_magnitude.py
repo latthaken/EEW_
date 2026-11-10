@@ -316,7 +316,7 @@ def public_alert(res):
     issue = m >= getattr(C, "FORECAST_MAGNITUDE", 3.5) and not is_teleseism(hypo)   # teleseism ไม่แจ้งเตือน
     print(f"  {'แจ้งเตือนแผ่นดินไหว' if issue else 'รายงานแผ่นดินไหว'}  (ข้อมูลเบื้องต้นจากระบบอัตโนมัติ)")
     print(line)
-    print(f"  ขนาด (Mw)    : {mw_text(pick)}   ({M.size_class(m)})")
+    print(f"  ขนาด ({M.MW_LABEL}) : {mw_text(pick)}   ({M.size_class(m)})")
     print(f"  ที่มาของขนาด  : {mw_source(pick)}")
     tele = is_teleseism(hypo)
     if tele:
@@ -406,7 +406,7 @@ def detail_report(res):
                 else f"ความลึกตรึงไว้ที่ {h['depth']:.0f} km (ไม่ได้วัด)")
         print(f"\nตำแหน่ง: lat {h['lat']:.3f}, lon {h['lon']:.3f}, {dtxt}  — {location_lines(h)[1]}")
     print("\n" + bar)
-    print(f"ขนาดหลัก (preferred) : Mw {mw_text(pick)}  ({mw_source(pick)})")
+    print(f"ขนาดหลัก (preferred) : {M.MW_LABEL} {mw_text(pick)}  ({mw_source(pick)})")
     print(f"                       ชนิด {pick['type']}   (ความน่าเชื่อถือ {level}, ±{unc:.1f})")
     if why:
         print(f"                       เพราะ{', '.join(why)}")
@@ -489,7 +489,7 @@ def plot_alert(res, out=ALERT_PLOT):
         ax.plot([mx, mx], [-0.08, 0.85], color="k", lw=2.5)
         ax.text(mx, 1.55, f"{m:.1f}" + ("+" if pick.get("lower_bound") else ""), ha="center", va="bottom",
                 fontsize=26, fontweight="bold")
-        ax.text(x0, 2.75, f"ขนาดแผ่นดินไหว Mw {mw_text(pick)}  ·  {M.size_class(m)}", fontsize=16,
+        ax.text(x0, 2.75, f"ขนาดแผ่นดินไหว {M.MW_LABEL} {mw_text(pick)}  ·  {M.size_class(m)}", fontsize=16,
                 fontweight="bold", va="center")
         ax.text(x1, 2.75, f"ความน่าเชื่อถือ: {level}  (±{unc:.1f})", fontsize=11, va="center", ha="right")
         info = []
@@ -559,7 +559,7 @@ def _station_map_point(st, pick, show_distance=True):
     for t in M.TYPES:
         v = st["mags"].get(t)
         if st["w"].get(t, 0) > 0:
-            rows.append(f"{t}: Mw {M.to_mw(t, v['mag'])[0]:.1f}  (น้ำหนัก {st['w'][t]:.2f})")
+            rows.append(f"{t}: {M.MW_LABEL} {M.to_mw(t, v['mag'])[0]:.1f}  (น้ำหนัก {st['w'][t]:.2f})")
         else:
             rows.append(f"{t}: ใช้ไม่ได้" + (f" ({v['reason']})" if v and v.get("reason") else ""))
     used = st["w"].get(pick["type"], 0) > 0
@@ -591,12 +591,12 @@ def make_map(res, out=MAP_FILE):
         pos, src = location_lines(hypo)
         rows += [("ตำแหน่ง", pos), ("ที่มาของตำแหน่ง", src), ("ห่างจาก", "<br>".join(city_lines(hypo)))]
         epicenter = dict(lat=hypo["lat"], lon=hypo["lon"],
-                         popup=f"<b>Mw {mw_text(pick)}</b> ({M.size_class(pick['mag'])})<br>{pos}<br>{src}")
+                         popup=f"<b>{M.MW_LABEL} {mw_text(pick)}</b> ({M.size_class(pick['mag'])})<br>{pos}<br>{src}")
         rupture = known_rupture(hypo)
     rows.append(("ที่มาของขนาด", mw_source(pick)))
     rows.append(("ความน่าเชื่อถือ", f"{level}  (ขนาดอาจคลาด ±{unc:.1f})" + (f"<br>เพราะ{', '.join(why)}" if why else "")))
     others = [f"{t} {net[t]['mag']:.1f} ({net[t]['n']} สถานี)" for t in M.TYPES if net[t]["mag"] is not None]
-    rows.append(("Mw แต่ละชนิด", "  ·  ".join(others)))
+    rows.append((f"{M.MW_LABEL} แต่ละชนิด", "  ·  ".join(others)))
     mag_text = f"{pick['mag']:.1f}" + ("+" if pick.get("lower_bound") else "")
     summary = dict(mag_text=mag_text, color=mag_color(pick["mag"]), word=M.size_class(pick["mag"]), rows=rows, note=note)
     points = [_station_map_point(st, pick, epicenter is not None) for st in res["stations"]]

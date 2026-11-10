@@ -3,7 +3,7 @@ magnitude.py
 คำนวณขนาดแผ่นดินไหว 2 ชนิด แล้วรวมเป็นขนาดของเครือข่าย
 
   Mw_P   ขนาดช่วงแรก จากคลื่น P 3 วินาทีแรก (ได้เร็ว แต่อิ่มตัวที่ราว M 6-7)
-         M_Pd = (log10(Pd) + 3.463 + 1.374 log10(R)) / 0.729         (Wu & Zhao 2006)
+         M_Pd = 4.748 + 1.371 log10(Pd) + 1.883 log10(R)              (Wu & Zhao 2006 สมการ 4)
          M_τc = 3.373 log10(τc) + 5.787,  τc = 2π / sqrt(∫v²/∫u²)    (Wu & Kanamori 2005)
          Mw_P = (M_Pd + M_τc) / 2
   Ms_BB  ขนาดสุดท้าย จากคลื่นผิวพื้น (มาช้ากว่า แต่แม่นกว่าเมื่อแผ่นดินไหวใหญ่)
@@ -35,6 +35,8 @@ MSBB_BAND_HZ = (1.0 / 60.0, 1.0 / 3.0)              # Ms_BB: ความเร�
 RAYLEIGH_VMAX, RAYLEIGH_VMIN = 4.5, 2.5             # หน้าต่างความเร็วกลุ่มของคลื่น Rayleigh (km/s)
 MW_P_SATURATION = 7.0                               # Mw_P อิ่มตัวที่ราวค่านี้ จึงแสดงเป็น "ขึ้นไป" เมื่อเข้าใกล้
 
+# ระบบประมาณจากแอมพลิจูดและคาบ ไม่ได้คำนวณโมเมนต์แผ่นดินไหว จึงแสดงเป็นค่าเทียบเท่า Mw
+MW_LABEL = "เทียบเท่า Mw"
 TYPES = ("Ms_BB", "Mw_P")                           # เรียงตามลำดับที่เลือกเป็นขนาดหลัก
 TYPE_NOTE = {
     "Ms_BB": "คลื่นผิวพื้นคาบ 3-60 s (IASPEI 2013)",
@@ -131,8 +133,8 @@ def pd_value(z_acc, fs, p_index, window=C.PD_TAUC_WINDOW_SEC, n_pre=None):
 
 
 def magnitude_from_pd(pd_cm, hypo_dist_km):
-    """(Wu & Zhao 2006)  M = (log10(Pd) + 3.463 + 1.374 log10(R)) / 0.729"""
-    return (np.log10(pd_cm) + 3.463 + 1.374 * np.log10(max(hypo_dist_km, 1.0))) / 0.729
+    """(Wu & Zhao 2006 สมการ 4)  M = 4.748 + 1.371 log10(Pd) + 1.883 log10(R)   Pd (cm), R (km)"""
+    return 4.748 + 1.371 * np.log10(pd_cm) + 1.883 * np.log10(max(hypo_dist_km, 1.0))
 
 
 def tau_c(z_acc, fs, p_index, window=C.PD_TAUC_WINDOW_SEC, n_pre=None):

@@ -17,6 +17,7 @@ EARTH_RADIUS_KM = 6371.0
 # ---------------- การตรวจจับคลื่น P (STA/LTA) ----------------
 P_STA_SEC = 0.5        # ความยาวหน้าต่าง Short-Term Average (s)
 P_LTA_SEC = 10.0       # ความยาวหน้าต่าง Long-Term Average (s)
+P_C2_NOISE_WINDOW = (1.0, 5.0)   # ช่วงเวลา (s) ต้นสัญญาณที่ใช้คำนวณ C2 ของ Allen (1978) จาก noise ของสถานี
 P_TRIGGER_ON = 4.0     # ค่า STA/LTA ที่ถือว่าตรวจพบคลื่น P
 P_BANDPASS = (1.0, 10.0)   # ช่วงความถี่กรองสัญญาณก่อนตรวจจับ (Hz)
 AIC_PRE_SEC = 2.0      # หน้าต่าง AIC ก่อนจุด trigger (s)

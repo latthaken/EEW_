@@ -17,6 +17,7 @@ import html as _html
 import os
 import re
 
+from magnitude import MW_LABEL
 from signal_utils import destination_point
 from station_db import load_station_db
 
@@ -591,7 +592,7 @@ def make_magnitude_map(stations, out_html, summary, epicenter=None, rupture=None
     num = folium.FeatureGroup(name="ตัวเลขขนาดที่สถานี", show=False)
     for p in stations:
         v = p.get("mag")
-        tip = f"{p['name']}: Mw {v:.1f}" if v is not None else f"{p['name']}: ไม่ได้ใช้คำนวณขนาด"
+        tip = f"{p['name']}: {MW_LABEL} {v:.1f}" if v is not None else f"{p['name']}: ไม่ได้ใช้คำนวณขนาด"
         folium.CircleMarker([p["lat"], p["lon"]], radius=6 if v is not None else 3.5, color="#222222", weight=1.2,
                             fill=True, fill_color=p.get("color", "#555555") if v is not None else "#555555",
                             fill_opacity=1.0 if v is not None else 0.6, tooltip=tip,
@@ -610,10 +611,10 @@ def make_magnitude_map(stations, out_html, summary, epicenter=None, rupture=None
                 "d='M12 1.8l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 17l-6.4 3.5 1.4-7.1-5.3-5 7.2-.9z'/></svg>")
         badge = (f"<div style='width:max-content;margin:auto;background:{color};color:{ink};border:2px solid #222;"
                  "border-radius:13px;padding:1px 10px;font:bold 15px Tahoma,sans-serif;white-space:nowrap'>"
-                 f"Mw {summary['mag_text']}</div>")
-        folium.Marker([epicenter["lat"], epicenter["lon"]], tooltip=f"จุดกำเนิดจากระบบ: Mw {summary['mag_text']}",
+                 f"{MW_LABEL} {summary['mag_text']}</div>")
+        folium.Marker([epicenter["lat"], epicenter["lon"]], tooltip=f"จุดกำเนิดจากระบบ: {MW_LABEL} {summary['mag_text']}",
                       popup=folium.Popup(epicenter.get("popup", "จุดกำเนิด"), max_width=340),
-                      icon=folium.DivIcon(icon_size=(110, 62), icon_anchor=(55, 45), html=badge + star)).add_to(m)
+                      icon=folium.DivIcon(icon_size=(190, 62), icon_anchor=(95, 45), html=badge + star)).add_to(m)
     MousePosition(position="bottomright", separator=" : ", num_digits=3, prefix="").add_to(m)
     rows = "".join(f"<tr><td style='color:#555;padding:2px 8px 2px 0;vertical-align:top;white-space:nowrap'>{k}</td>"
                    f"<td style='padding:2px 0'>{v}</td></tr>" for k, v in summary["rows"])
@@ -625,7 +626,7 @@ def make_magnitude_map(stations, out_html, summary, epicenter=None, rupture=None
         "<details id='mag-card' open><summary style='cursor:pointer'>"
         "<span style='font-size:15px;font-weight:bold'>ขนาดแผ่นดินไหว</span>"
         f"<div style='margin:4px 0 6px'><span style='background:{color};color:{ink};border-radius:6px;padding:1px 10px;"
-        f"font-size:26px;font-weight:bold'>Mw {summary['mag_text']}</span>"
+        f"font-size:26px;font-weight:bold'>{MW_LABEL} {summary['mag_text']}</span>"
         f"<span style='margin-left:9px;font-size:15px;font-weight:bold'>{summary['word']}</span></div></summary>"
         f"<table style='border-collapse:collapse'>{rows}</table>{note}</details></div>"))
     cells = "".join(f"<td style='background:{c};color:{_text_on(c)};min-width:42px;text-align:center;"
@@ -639,7 +640,7 @@ def make_magnitude_map(stations, out_html, summary, epicenter=None, rupture=None
     m.get_root().html.add_child(folium.Element(
         "<div style='position:fixed;bottom:34px;left:10px;z-index:9999;max-width:calc(100vw - 20px);overflow:auto;"
         "background:rgba(255,255,255,.93);padding:7px 10px;border-radius:6px;box-shadow:0 1px 5px #777;"
-        "font:12px/1.5 Tahoma,sans-serif'><b>กลุ่มขนาด (Mw)</b>"
+        "font:12px/1.5 Tahoma,sans-serif'><b>กลุ่มขนาดเทียบเท่า Mw</b>"
         f"<table style='border-collapse:collapse;margin:3px 0 5px'><tr>{cells}</tr></table>"
         + "<br>".join(legend) + "</div>"))
     # จัดขอบเขตหลังหน้าโหลดเสร็จ และเว้นที่ให้การ์ดสรุป  จอแคบพับการ์ดไว้ก่อน

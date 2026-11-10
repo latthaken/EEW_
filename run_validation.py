@@ -97,6 +97,12 @@ def _add_lead(r, name, alerts):
                   f"{name}_s_pos": int((s > 0).sum()), f"{name}_lg_pos": int((lg > 0).sum())})
 
 
+def _public_alert(s):
+    """คำเตือนสาธารณะครั้งแรกของสถานี  ไม่มี = None"""
+    a = s.get("alert")
+    return a if a and a["level"] == 2 else s.get("upgrade")
+
+
 def run_event(ev):
     folder = _folder(ev)
     if not os.path.isdir(folder):
@@ -153,9 +159,9 @@ def run_event(ev):
              false_public=len([s for s in pub if RI.obs_mmi(s) is not None and RI.obs_mmi(s) < 2.5]),
              unverified_public=len([s for s in pub if RI.obs_mmi(s) is None]),   # ไม่ผ่าน QC จึงยืนยันไม่ได้ว่าเตือนถูกหรือผิด
              missed=len([s for s in strong if not s.get("alert")]))
-    # เวลาตัดสินว่าเป็น teleseism ยังใช้ผลสุดท้าย จึงนับด้วยว่าถ้ายังไม่รู้ จะเตือนกี่สถานี
-    r["no_tele_alert"] = len([s for s in st if s.get("alert_no_tele")])
-    r["no_tele_public"] = len([s for s in st if (s.get("alert_no_tele") or {}).get("level") == 2])
+    if res.get("tele_detect_t") is not None:                 # เวลาที่จำลองรู้ว่าเป็น teleseism นับจากคลื่น P สถานีแรก
+        t_p1 = min(p["time"] for p in h["locator_picks"] if p["phase"] == "P")
+        r["tele_detect_s"] = res["tele_detect_t"] - t_p1
     if not r["teleseism"] and updates:                       # teleseism: ตำแหน่ง/MMI ใช้ไม่ได้ จึงไม่วัด
         first = updates[0]["pred"]
         if ev.get("lat") is not None:
@@ -164,6 +170,7 @@ def run_event(ev):
         _add_error(r, "alert", [(RI.obs_mmi(s), s["alert"]["mmi"]) for s in ok if s.get("alert")])
         _add_lead(r, "lead", [s["alert"] for s in app])
         _add_lead(r, "strong_lead", [s["alert"] for s in strong if s.get("alert")])
+        _add_lead(r, "strong_public", [_public_alert(s) for s in strong if _public_alert(s)])
     return r
 
 
@@ -225,6 +232,13 @@ def main():
             print(f"{r['event'][:27]:<28}{_f(r.get('lead_n'), '8d')}{_f(r.get('lead_s_med'), '+8.0f')}{_f(r.get('lead_s_pos'), '7d')}"
                   f"{_f(r.get('lead_lg_med'), '+9.0f')}{_f(r.get('lead_lg_pos'), '8d')}{_f(r.get('strong_lead_n'), '10d')}"
                   f"{_f(r.get('strong_lead_s_med'), '+8.0f')}{_f(r.get('strong_lead_s_pos'), '7d')}")
+
+    print("\nคำเตือนสาธารณะของสถานีที่วัดได้ MMI >= IV (คำเตือนระดับแอปอาจมาก่อน)")
+    print(f"{'เหตุการณ์':<28}{'n':>5}{'ก่อน S':>8}{'ทัน S':>7}{'ก่อน Lg':>9}{'ทัน Lg':>8}")
+    for r in rows:
+        if r.get("strong_public_n"):
+            print(f"{r['event'][:27]:<28}{r['strong_public_n']:5d}{r['strong_public_s_med']:+8.0f}{r['strong_public_s_pos']:7d}"
+                  f"{r['strong_public_lg_med']:+9.0f}{r['strong_public_lg_pos']:8d}")
 
     print("\nความคลาดของขนาดแต่ละชนิด (Mw ของระบบ − Mw จริง ก่อนใส่ค่าปรับเครือข่ายไทย)")
     types = list(M.TYPES)

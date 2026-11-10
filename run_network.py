@@ -2,8 +2,8 @@
 run_network.py
 หาจุดศูนย์กลางแผ่นดินไหวจากหลายสถานี โดยใช้ทั้งคลื่น P และคลื่น S (Sg/Sn, Lg)
 ขั้นตอนทั้งหมดอยู่ใน pipeline.py (แบบเครือข่าย USGS/ANSS):
-  auto-pick P -> association -> P + S scan -> re-pick P -> pick S/Lg รอบเวลาที่คาด
-  -> Geiger (ทรงกลม + โลก 2 ชั้น) จาก P + S + Lg -> ตรวจทาน residual -> ทำซ้ำจนนิ่ง
+  auto-pick P -> association -> P + Lg scan -> re-pick P -> pick คลื่นเฉือนรอบเวลาที่คาด
+  -> Geiger (ทรงกลม + โลก 2 ชั้น) จาก P + Lg (โหมด local: P + S) -> ตรวจทาน residual -> ทำซ้ำจนนิ่ง
 
 รัน:  โยนไฟล์ข้อมูลเข้าโฟลเดอร์ station แล้วกด Run ใน VS Code
 ผลที่ได้:
@@ -107,7 +107,7 @@ def plot_location(result, out="network_location.png"):
     if result.get("hypo_p"):
         hp = result["hypo_p"]
         ax.plot(hp["lon"], hp["lat"], "o", mfc="none", mec="g", ms=12, label="P only")
-    ax.plot(hypo["lon"], hypo["lat"], "r*", ms=20, label="P + S (final)")
+    ax.plot(hypo["lon"], hypo["lat"], "r*", ms=20, label="Final")
     if REF_EPICENTER is not None:
         ax.plot(REF_EPICENTER[1], REF_EPICENTER[0], "b*", ms=14, label=REF_EPICENTER[2])
     pts = [(s["lat"], s["lon"]) for s in sts] + [(hypo["lat"], hypo["lon"])]
@@ -133,9 +133,9 @@ def main(stations=STATIONS, profile=PROFILE, plot=PLOT):
         stations = find_data_files()
     else:
         stations = PL.expand_specs(stations)          # ชื่อโฟลเดอร์ / ชื่อไฟล์ / รหัสสถานี -> รายการไฟล์
-    print(f"Profile : {profile}   จำนวนไฟล์ : {len(stations)}   "
-          f"ใช้คลื่น : {'P + S / Lg' if USE_S else 'P อย่างเดียว'}\n")
     settings = dict(PIPELINE_SETTINGS, use_s=USE_S, fix_depth=FIX_DEPTH_KM)
+    print(f"Profile : {profile}   จำนวนไฟล์ : {len(stations)}   "
+          f"ใช้คลื่น : {PL.phases_label(PL.profile_cfg(profile, settings))}\n")
     result = PL.locate_event(stations, profile, get_coords, settings=settings)
     PL.print_report(result, REF_EPICENTER, REF_ORIGIN_TIME)
 
