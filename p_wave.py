@@ -98,13 +98,10 @@ def sta_lta(cf, fs, sta_sec, lta_sec, lta_min_sec=None):
 
 def first_sustained(ratio, threshold, n_min):
     """index แรกที่ ratio >= threshold ต่อเนื่องอย่างน้อย n_min จุด (กัน spike ของ noise)"""
-    above = ratio >= threshold
-    if n_min <= 1:
-        idx = np.where(above)[0]
-        return int(idx[0]) if len(idx) else None
-    run = np.convolve(above.astype(int), np.ones(n_min, dtype=int), mode="valid")
-    idx = np.where(run == n_min)[0]
-    return int(idx[0]) if len(idx) else None
+    edges = np.flatnonzero(np.diff(np.r_[0, ratio >= threshold, 0]))   # จุดเริ่ม/จบของช่วงที่เกิน threshold
+    start, end = edges[::2], edges[1::2]
+    k = np.flatnonzero(end - start >= max(n_min, 1))
+    return int(start[k[0]]) if len(k) else None
 
 
 def is_sustained(zf, trig, fs, sustain_sec=P_SUSTAIN_SEC, ratio_min=P_SUSTAIN_RATIO, pre_sec=15.0):

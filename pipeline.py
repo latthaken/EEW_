@@ -515,7 +515,10 @@ def station_constraints(stations, cfg):
         try:
             nf, ef = (bandpass(r[k], fs, *cfg["scan_band"]) for k in ("n", "e"))
             w = max(int(cfg["env_smooth_sec"] * fs), 1)
-            sm = np.convolve(np.sqrt(nf ** 2 + ef ** 2), np.ones(w) / w, "same")
+            # ผลรวมเคลื่อนที่ w จุด (ตำแหน่งเดียวกับ np.convolve(..., "same")) ด้วย cumsum: O(n) แทน O(n·w)
+            c = np.r_[0.0, np.cumsum(np.sqrt(nf ** 2 + ef ** 2))]
+            i = np.arange(len(c) - 1)
+            sm = c[np.minimum(i + (w - 1) // 2 + 1, len(i))] - c[np.maximum(i - w // 2, 0)]
             st["t_env"] = float(r["t0"] + int(np.argmax(sm)) / fs)
         except Exception:                                          # noqa: BLE001
             st.pop("t_env", None)

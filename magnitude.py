@@ -16,6 +16,8 @@ magnitude.py
 
 หน่วยข้อมูลเข้า: ความเร่ง (gal = cm/s²) เปลี่ยนได้ด้วย config.ACC_UNIT_M_S2
 """
+import functools
+
 import numpy as np
 
 import config as C
@@ -63,11 +65,18 @@ def broadband_velocity(acc, fs, band=MSBB_BAND_HZ, n_pre=None, order=2, taper_fr
     w[:m] = 0.5 * (1 - np.cos(np.pi * np.arange(m) / m))
     w[n - m:] = w[:m][::-1]
     nfft = 1 << int(np.ceil(np.log2(2 * n)))
+    return np.fft.irfft(np.fft.rfft(x * w, nfft) * _bb_response(nfft, fs, tuple(band), order), nfft)[:n]
+
+
+@functools.lru_cache(maxsize=8)
+def _bb_response(nfft, fs, band, order):
+    """ผลตอบสนองของ broadband_velocity (อินทิเกรต 1/s x ตัวกรองแถบ)  ขึ้นกับ nfft, fs, band เท่านั้น จึงเก็บไว้ใช้ซ้ำ"""
     f = np.fft.rfftfreq(nfft, 1.0 / fs)
     s = 2j * np.pi * f
     H = np.zeros_like(s)
     H[1:] = (1.0 / s[1:]) * _butter_mag(f[1:], band[0], order, "high") * _butter_mag(f[1:], band[1], order, "low")
-    return np.fft.irfft(np.fft.rfft(x * w, nfft) * H, nfft)[:n]
+    H.flags.writeable = False
+    return H
 
 
 def _snr(x, p_index, k, fs, noise_sec=30.0):

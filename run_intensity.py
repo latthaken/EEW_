@@ -180,17 +180,20 @@ def site_rjb(lat, lon):
 def _trace_dist_grid(LA, LO):
     """
     ระยะถึงแนวรอยแตกของทุกจุดในตาราง (สูตร Haversine เดียวกับ signal_utils.haversine_km)
-    หาค่าต่ำสุดของพจน์ a ก่อน แล้วแปลงเป็นระยะครั้งเดียว (arcsin, sqrt เพิ่มตาม a จึงได้ค่าเท่าเดิม)
+    LA, LO เป็นตารางแบบ meshgrid (แถวเดียวกัน = ละติจูดเดียวกัน, คอลัมน์เดียวกัน = ลองจิจูดเดียวกัน)
+    จึงคิดฟังก์ชันตรีโกณต่อแถว/ต่อคอลัมน์ แล้วหาค่าต่ำสุดของพจน์ a ก่อนแปลงเป็นระยะครั้งเดียว
+    (arcsin, sqrt เพิ่มตาม a จึงได้ค่าเท่าเดิม)
     """
     tr = np.asarray(FAULT_TRACE, float)
     f = np.linspace(0.0, 1.0, 50)[:, None]
     pts = np.vstack([a + f * (b - a) for a, b in zip(tr[:-1], tr[1:])])
-    p2 = np.radians(LA)
+    p2 = np.radians(LA[:, :1])                                  # (แถว, 1)
     cos_p2 = np.cos(p2)
+    lon = LO[:1, :]                                             # (1, คอลัมน์)
     a_min = np.full(LA.shape, np.inf)
     for la, lo in pts:
         p1 = np.radians(la)
-        a = np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * cos_p2 * np.sin(np.radians(LO - lo) / 2) ** 2
+        a = np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * cos_p2 * np.sin(np.radians(lon - lo) / 2) ** 2
         np.minimum(a_min, a, out=a_min)
     return 2 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(a_min))
 
@@ -207,7 +210,12 @@ def despike(x, fs, ratio=None):
     w = max(int(2 * fs) | 1, 3)
     ax = np.abs(x)
     med = median_filter(ax, size=w, mode="nearest")
-    after = median_filter(ax, size=w, mode="nearest", origin=-(w // 2))   # ค่ากลางช่วง 2 s ถัดไป
+    # ค่ากลางช่วง 2 s ถัดไป = med เลื่อนไปครึ่งหน้าต่าง (หน้าต่างเดียวกัน) ยกเว้นครึ่งหน้าต่างท้ายสัญญาณที่ต้องคิดเอง
+    h = w // 2
+    after = np.empty_like(ax)
+    after[:len(ax) - h] = med[h:]
+    tail = ax[max(len(ax) - w, 0):]
+    after[len(ax) - h:] = median_filter(tail, size=w, mode="nearest", origin=-h)[len(tail) - h:]
     floor = np.median(ax) + 1e-12
     # spike = สูงกว่าทั้งรอบ ๆ และช่วงถัดไป (onset ของคลื่นจริงตามด้วยพลังงานต่อเนื่อง จึงไม่ถูกตัด)
     bad = ax > ratio * np.maximum(np.maximum(med, after), floor)

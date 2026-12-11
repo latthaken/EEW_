@@ -72,17 +72,6 @@ def lg_arrival_time(origin_time, R):
 # ======================================================================
 #  เวลาออกคำเตือน และ Blind zone
 # ======================================================================
-def alert_time_from_picks(p_times, n_stations=3, p_window=P_WINDOW_SEC, processing=PROCESSING_DELAY_S):
-    """
-    T_alert = Tp ของสถานีที่ n (เรียงตามเวลา) + เวลารอคลื่น P + เวลาประมวลผล
-    p_times : เวลาคลื่น P ของแต่ละสถานี (epoch s)   n = min(n_stations, จำนวนสถานี)
-    """
-    t = sorted(x for x in p_times if x is not None)
-    if not t:
-        return None
-    return t[min(n_stations, len(t)) - 1] + p_window + processing
-
-
 def blind_zone_radius(alert_time, origin_time, depth_km, vs=None):
     """
     รัศมี Δ_b (km) ที่คลื่น S มาถึงก่อนการเตือน (Blind zone)

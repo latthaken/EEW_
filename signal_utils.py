@@ -83,16 +83,3 @@ def destination_point(lat, lon, az_deg, dist_km):
     l2 = l1 + np.arctan2(np.sin(az) * np.sin(d) * np.cos(p1),
                          np.cos(d) - np.sin(p1) * np.sin(p2))
     return np.degrees(p2), (np.degrees(l2) + 540.0) % 360.0 - 180.0
-
-
-def latlon_to_xy(lat, lon, lat0, lon0):
-    """แปลง lat/lon เป็นพิกัดระนาบ x (ตะวันออก), y (เหนือ) หน่วย km รอบจุดอ้างอิง"""
-    x = EARTH_RADIUS_KM * np.radians(np.asarray(lon) - lon0) * np.cos(np.radians(lat0))
-    y = EARTH_RADIUS_KM * np.radians(np.asarray(lat) - lat0)
-    return x, y
-
-
-def xy_to_latlon(x, y, lat0, lon0):
-    lat = lat0 + np.degrees(y / EARTH_RADIUS_KM)
-    lon = lon0 + np.degrees(x / (EARTH_RADIUS_KM * np.cos(np.radians(lat0))))
-    return lat, lon
