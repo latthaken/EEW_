@@ -33,7 +33,7 @@ import travel_time as TT
 import intensity as INT
 import pipeline as PL
 from epicenter import azimuthal_gap, geiger_locate_2layer, phase_travel_time
-from signal_utils import haversine_km, acc_to_vel, remove_offset
+from signal_utils import EARTH_RADIUS_KM, haversine_km, acc_to_vel, remove_offset
 
 try:
     from station_db import get_vs30
@@ -178,14 +178,21 @@ def site_rjb(lat, lon):
 
 
 def _trace_dist_grid(LA, LO):
-    """ระยะถึงแนวรอยแตกของทุกจุดในตาราง (vectorized)"""
+    """
+    ระยะถึงแนวรอยแตกของทุกจุดในตาราง (สูตร Haversine เดียวกับ signal_utils.haversine_km)
+    หาค่าต่ำสุดของพจน์ a ก่อน แล้วแปลงเป็นระยะครั้งเดียว (arcsin, sqrt เพิ่มตาม a จึงได้ค่าเท่าเดิม)
+    """
     tr = np.asarray(FAULT_TRACE, float)
     f = np.linspace(0.0, 1.0, 50)[:, None]
     pts = np.vstack([a + f * (b - a) for a, b in zip(tr[:-1], tr[1:])])
-    out = np.full(LA.shape, np.inf)
+    p2 = np.radians(LA)
+    cos_p2 = np.cos(p2)
+    a_min = np.full(LA.shape, np.inf)
     for la, lo in pts:
-        out = np.minimum(out, haversine_km(la, lo, LA, LO))
-    return out
+        p1 = np.radians(la)
+        a = np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * cos_p2 * np.sin(np.radians(LO - lo) / 2) ** 2
+        np.minimum(a_min, a, out=a_min)
+    return 2 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(a_min))
 
 
 def despike(x, fs, ratio=None):
@@ -226,11 +233,8 @@ def is_clipped(x, n_min=None):
     if m <= 0:
         return False
     flat = (np.abs(x[1:]) >= 0.999 * m) & (x[1:] == x[:-1])
-    run = best = 0
-    for f in flat:
-        run = run + 1 if f else 0
-        best = max(best, run)
-    return best + 1 >= n_min
+    edges = np.flatnonzero(np.diff(np.r_[0, flat, 0]))           # จุดเริ่ม/จบของช่วงที่ค่าเท่ากันติดกัน
+    return np.diff(edges)[::2].max(initial=0) + 1 >= n_min
 
 
 def observed(st, hypo=None):
@@ -295,6 +299,10 @@ def build_sites(res):
         # สถานีที่ input เข้าไปแต่ไม่ได้ใช้คำนวณขนาด (ไม่พบคลื่น P / ข้อมูลไม่ครอบคลุม ฯลฯ) ยังแสดงค่าที่วัดได้
         have = {s["name"] for s in sites}
         for path in RM.station_files(SELECTED_STATIONS):
+            with open(path, encoding="latin-1") as fh:              # สถานีที่โหลดแล้ว ไม่ต้องอ่านทั้งไฟล์ซ้ำ
+                head = fh.readline()
+            if head.startswith("# Station:") and head.split(":", 1)[1].strip() in have:
+                continue
             try:
                 rec = RM.load_station_txt(path)
             except Exception:                                   # noqa: BLE001
@@ -425,6 +433,7 @@ def simulate(res, stages, sites):
                        + [g["time"] for g in stages]))
     updates, last_key = [], None
     state = {}
+    _CM_CACHE.clear()
     tele_cfg = PL._cfg(None)
     res["tele_detect_t"] = None
     for s in sites:
@@ -513,14 +522,17 @@ def _robust_trend(r, logR):
     return c
 
 
-def _fit(method, r, lat, lon, logR, typ, L=None, nug=None):
-    """สร้างแบบจำลองค่าปรับจาก residual ของสถานี (r = MMI วัด − MMI ทำนาย)"""
+def _fit(method, r, lat, lon, logR, typ, L=None, nug=None, D=None, trend=None):
+    """
+    สร้างแบบจำลองค่าปรับจาก residual ของสถานี (r = MMI วัด − MMI ทำนาย)
+    D, trend : ระยะระหว่างสถานี และผลของ _robust_trend ที่คำนวณไว้แล้ว (ไม่ใส่ = คำนวณเอง)
+    """
     m = {"method": method, "L": L, "nug": nug}
     if method == "none":
         m["base"] = ("const", 0.0)
         return m
     if method.startswith("trend") and len(r) >= 4:
-        m["base"] = ("trend",) + tuple(_robust_trend(r, logR))
+        m["base"] = ("trend",) + tuple(_robust_trend(r, logR) if trend is None else trend)
     elif method == "type":
         g = float(np.median(r))
         by = {t: float(np.median(r[typ == t])) for t in set(typ) if np.sum(typ == t) >= 3}
@@ -530,7 +542,7 @@ def _fit(method, r, lat, lon, logR, typ, L=None, nug=None):
     if method.endswith("krig") and L:
         e = r - _base(m, logR, typ)
         s2 = max(float(np.var(e)), 1e-3)
-        D = haversine_km(lat[:, None], lon[:, None], lat[None], lon[None])
+        D = haversine_km(lat[:, None], lon[:, None], lat[None], lon[None]) if D is None else D
         Cm = s2 * ((1 - nug) * np.exp(-D / L) + nug * np.eye(len(r)))
         m["krig"] = dict(lat=lat, lon=lon, alpha=np.linalg.solve(Cm, e), s2=s2)
     return m
@@ -545,16 +557,17 @@ def _base(m, logR, typ):
     return np.full(np.shape(logR), b[1], float)
 
 
-def model_corr(m, lat, lon, R, typ=None):
-    """ค่าปรับ (MMI) ที่ตำแหน่ง (lat, lon) ระยะ R (km)  รับได้ทั้งค่าเดียวและ array"""
+def model_corr(m, lat, lon, R, typ=None, D=None):
+    """ค่าปรับ (MMI) ที่ตำแหน่ง (lat, lon) ระยะ R (km)  รับได้ทั้งค่าเดียวและ array  (D = ระยะถึงสถานีที่ใช้ kriging ถ้ามี)"""
     lat, lon = np.asarray(lat, float), np.asarray(lon, float)
     logR = np.log10(np.maximum(np.asarray(R, float), 1.0))
     typ = np.full(np.shape(logR), "target", object) if typ is None else typ
     c = _base(m, logR, typ) if m else np.zeros(np.shape(logR))
     k = (m or {}).get("krig")
     if k is not None:
-        D = haversine_km(lat[..., None], lon[..., None], k["lat"], k["lon"])
-        c = c + (k["s2"] * (1 - m["nug"]) * np.exp(-D / m["L"])) @ k["alpha"]
+        if D is None:
+            D = haversine_km(lat[..., None], lon[..., None], k["lat"], k["lon"])
+        c = c +(k["s2"] * (1 - m["nug"]) * np.exp(-D / m["L"])) @ k["alpha"]
     return np.clip(c, -3.0, 3.0)
 
 
@@ -616,6 +629,16 @@ def correction_model(sites, preds, t):
         return {"method": "none", "base": ("const", 0.0), "n": len(pts), "rmse": None, "excluded": [],
                 "table": []}
     r = np.array([s["obs"]["mmi"] - preds[s["name"]]["mmi"] for s in pts])
+    key = (tuple(s["name"] for s in pts), r.tobytes(), tuple(preds[s["name"]]["R"] for s in pts))
+    if key not in _CM_CACHE:                     # ข้อมูลเท่ารอบก่อน (ขนาด/ตำแหน่ง/สถานีไม่เปลี่ยน) = ผลเดิม
+        _CM_CACHE[key] = _correction_fit(pts, preds, r)
+    return _CM_CACHE[key]
+
+
+_CM_CACHE = {}
+
+
+def _correction_fit(pts, preds, r):
     med = np.median(r)
     mad = max(1.4826 * np.median(np.abs(r - med)), 0.25)
     ok = np.abs(r - med) <= max(OUTLIER_MAD * mad, OUTLIER_MIN_MMI)
@@ -629,22 +652,25 @@ def correction_model(sites, preds, t):
     cands = _candidates(n)
     if CORRECTION_METHOD != "auto":
         cands = [c for c in cands if c[0] == CORRECTION_METHOD] or [("median", None, None)]
-    table = []
-    for meth, L, nug in cands:
-        if n >= 3:
-            err = []
-            for i in range(n):
-                tr = np.arange(n) != i
-                mi = _fit(meth, r[tr], lat[tr], lon[tr], logR[tr], typ[tr], L, nug)
-                err.append(r[i] - float(model_corr(mi, lat[i:i + 1], lon[i:i + 1], 10 ** logR[i:i + 1],
-                                                   typ[i:i + 1])[0]))
-            rmse = float(np.sqrt(np.mean(np.square(err))))
-        else:
-            rmse = float(np.sqrt(np.mean(np.square(r - np.median(r))))) if meth != "none" else \
-                float(np.sqrt(np.mean(r ** 2)))
-        table.append((meth, L, nug, rmse))
+    D = haversine_km(lat[:, None], lon[:, None], lat[None], lon[None])
+    if n >= 3:
+        # leave-one-out: ระยะระหว่างสถานีและแนวโน้มตามระยะของแต่ละรอบคำนวณครั้งเดียว ใช้ร่วมทุกวิธี
+        err = {c: [] for c in cands}
+        need_trend = any(c[0].startswith("trend") for c in cands)
+        for i in range(n):
+            tr = np.arange(n) != i
+            Dt = D[np.ix_(tr, tr)]
+            trend = tuple(_robust_trend(r[tr], logR[tr])) if need_trend and n - 1 >= 4 else None
+            for c in cands:
+                mi = _fit(c[0], r[tr], lat[tr], lon[tr], logR[tr], typ[tr], c[1], c[2], Dt, trend)
+                err[c].append(r[i] - float(model_corr(mi, lat[i:i + 1], lon[i:i + 1], 10 ** logR[i:i + 1],
+                                                      typ[i:i + 1], D[i:i + 1, tr])[0]))
+        table = [c + (float(np.sqrt(np.mean(np.square(err[c])))),) for c in cands]
+    else:
+        table = [c + (float(np.sqrt(np.mean(np.square(r - np.median(r))))) if c[0] != "none" else
+                      float(np.sqrt(np.mean(r ** 2))),) for c in cands]
     best = min(table, key=lambda x: x[3])
-    m = _fit(best[0], r, lat, lon, logR, typ, best[1], best[2])
+    m = _fit(best[0], r, lat, lon, logR, typ, best[1], best[2], D)
     if m["base"][0] == "const" and not m.get("krig"):
         m["base"] = ("const", float(np.clip(m["base"][1], -OBS_MAX_CORRECTION, OBS_MAX_CORRECTION)))
     m.update(rmse=best[3], n=n, excluded=excluded, table=sorted(table, key=lambda x: x[3]),
@@ -842,6 +868,9 @@ MMI_COLORS = {1: "#ffffff", 2: "#bfccff", 3: "#a0e6ff", 4: "#80ffff", 5: "#7aff9
               7: "#ffc800", 8: "#ff9100", 9: "#ff0000", 10: "#c80000"}      # สีมาตรฐานของ USGS ShakeMap
 
 
+WAVE_MARKS = (("t_p", "#1f77b4", "P"), ("t_s", "#d62728", "S"), ("t_lg", "#ff7f0e", "Lg"))
+
+
 def plot_alert(res, sites, out="intensity_alert.png"):
     plt = _plt()
     if plt is None:
@@ -852,9 +881,8 @@ def plot_alert(res, sites, out="intensity_alert.png"):
     for y, s in enumerate(sites):
         k = INT.mmi_class(s["final"]["mmi"])[0]
         ax.barh(y, s["t_lg"] - T0, height=0.55, color=MMI_COLORS[k], edgecolor="0.4")
-        ax.plot(s["t_p"] - T0, y, "|", color="#1f77b4", ms=18, mew=2)
-        ax.plot(s["t_s"] - T0, y, "|", color="#d62728", ms=18, mew=2)
-        ax.plot(s["t_lg"] - T0, y, "|", color="#ff7f0e", ms=18, mew=2)
+        for key, col, _ in WAVE_MARKS:
+            ax.plot(s[key] - T0, y, "|", color=col, ms=18, mew=2)
         a = s["alert"]
         txt = f"{_mmi_txt(s['final']['mmi'])}"
         if a:
@@ -870,9 +898,8 @@ def plot_alert(res, sites, out="intensity_alert.png"):
     ax.set_xlim(0, xmax * 1.9)
     ax.set_xlabel("เวลาหลังเกิดแผ่นดินไหว (s)")
     ax.plot([], [], "v", color="k", label="ส่งคำเตือน")
-    ax.plot([], [], "|", color="#1f77b4", mew=2, ms=12, label="คลื่น P มาถึง")
-    ax.plot([], [], "|", color="#d62728", mew=2, ms=12, label="คลื่น S มาถึง")
-    ax.plot([], [], "|", color="#ff7f0e", mew=2, ms=12, label="คลื่น Lg มาถึง")
+    for _, col, name in WAVE_MARKS:
+        ax.plot([], [], "|", color=col, mew=2, ms=12, label=f"คลื่น {name} มาถึง")
     ax.legend(loc="lower right", fontsize=9)
     p = res["preferred"]
     ax.set_title(f"เวลาแจ้งเตือนเทียบกับเวลาคลื่นมาถึง   {M.MW_LABEL} {p['mag']:.1f} (จาก {p['type']})   สีแถบ = MMI ที่คาด")
@@ -949,29 +976,19 @@ def _mmi_rings(res, sites, vs30=None):
 
 
 def make_map(res, sites, out=MAP_FILE):
-    """
-    แผนที่ความรุนแรงหน่วย MMI
-      1) map_plot.make_mmi_map (folium: ภาพดาวเทียม + ไฟล์ .kml สำหรับ Google Earth)   ถ้ามี folium
-      2) ถ้าไม่มี folium ใช้แผนที่ Leaflet ในตัว (_make_map_leaflet)
-    """
-    try:
-        from map_plot import make_mmi_map
-    except (ImportError, AttributeError):
-        make_mmi_map = None
-    if make_mmi_map is not None:
-        h, p = res["hypo"], res["preferred"]
-        rings, vs_ring, corr = _mmi_rings(res, sites)
-        pts = [dict(name=s["name"], lat=s["lat"], lon=s["lon"], kind=s["kind"], mmi=s["final"]["mmi"],
-                    obs=obs_mmi(s), alert=(s["alert"]["level"] if s["alert"] else 0),
-                    used=s.get("used", False), delta=s["delta"], sensor=sensor_key(s),
-                    lead=(s["alert"]["lead_s"] if s["alert"] else None), popup=_popup_html(res, s)) for s in sites]
-        epi = dict(lat=h["lat"], lon=h["lon"], popup=_epi_html(res))
-        note = (f"วงกลม = ขอบเขตที่คาดว่าสั่นถึงแต่ละระดับ (Vs30 {vs_ring:.0f} m/s"
-                + (f", ปรับจากสถานี {corr:+.1f} MMI" if corr else "") + ")")
-        html = make_mmi_map(pts, out, epi, rings, rupture=rupture_info(res), title=f"ความรุนแรงแผ่นดินไหว (MMI)  {M.MW_LABEL} {p['mag']:.1f}", note=note)
-        if html:
-            return html
-    return _make_map_leaflet(res, sites, out)
+    """แผนที่ความรุนแรงหน่วย MMI (map_plot.make_mmi_map: folium + ไฟล์ .kml)  ไม่มี folium = None"""
+    from map_plot import make_mmi_map
+    h, p = res["hypo"], res["preferred"]
+    rings, vs_ring, corr = _mmi_rings(res, sites)
+    pts = [dict(name=s["name"], lat=s["lat"], lon=s["lon"], kind=s["kind"], mmi=s["final"]["mmi"],
+                obs=obs_mmi(s), alert=(s["alert"]["level"] if s["alert"] else 0),
+                used=s.get("used", False), delta=s["delta"], sensor=sensor_key(s),
+                lead=(s["alert"]["lead_s"] if s["alert"] else None), popup=_popup_html(res, s)) for s in sites]
+    epi = dict(lat=h["lat"], lon=h["lon"], popup=_epi_html(res))
+    note = (f"วงกลม = ขอบเขตที่คาดว่าสั่นถึงแต่ละระดับ (Vs30 {vs_ring:.0f} m/s"
+            + (f", ปรับจากสถานี {corr:+.1f} MMI" if corr else "") + ")")
+    return make_mmi_map(pts, out, epi, rings, rupture=rupture_info(res),
+                        title=f"ความรุนแรงแผ่นดินไหว (MMI)  {M.MW_LABEL} {p['mag']:.1f}", note=note)
 
 
 def _epi_html(res):
@@ -1003,170 +1020,6 @@ def _popup_html(res, s):
         rows.append("ไม่แจ้งเตือน (ต่ำกว่า MMI III)")
     rows.append(f"คลื่น S มาถึง +{s['t_s'] - T0:.0f} s, คลื่น Lg +{s['t_lg'] - T0:.0f} s")
     return "<br>".join(rows)
-
-
-def _make_map_leaflet(res, sites, out=MAP_FILE):
-    """
-    แผนที่ความรุนแรง หน่วย MMI (สีมาตรฐาน USGS ShakeMap) แบบไม่ต้องติดตั้ง folium
-      วงกลม  = ขอบเขตที่คาดว่าสั่นถึงแต่ละระดับ MMI (Vs30 ค่าตั้งต้น)
-      จุดกลม = สถานี (วงนอก = MMI ทำนาย, จุดใน = MMI วัดได้)   ดาว = ตำแหน่งที่แจ้งเตือน
-    """
-    import json
-    h, p = res["hypo"], res["preferred"]
-    T0 = h["origin_time"]
-    rings, vs_ring, corr = _mmi_rings(res, sites)
-    pts = []
-    for s in sites:
-        f, o, a = s["final"], s["obs"], s["alert"]
-        k, rom, shake, dmg = INT.mmi_class(f["mmi"])
-        rows = [f"ห่างจากจุดศูนย์กลาง {s['delta']:,.0f} km", f"Vs30 {s['vs30']:.0f} m/s",
-                f"<b>คาดว่าสั่น: MMI {rom} ({shake})</b> &nbsp;ค่า {f['mmi']:.1f} "
-                f"(ช่วง {f['mmi_low']:.1f}–{f['mmi_high']:.1f})", f"ความเสียหายที่คาด: {dmg}"]
-        if o:
-            ko, ro, so, _ = INT.mmi_class(o["mmi"])
-            rows += [f"<b>วัดได้จริง: MMI {ro} ({so})</b> &nbsp;ค่า {o['mmi']:.1f}",
-                     f"PGA {o['pga']:.2f} gal, PGV {o['pgv']:.3f} cm/s"]
-        if a:
-            rows += [f"<b>{a['name']}</b> ส่งเมื่อ +{a['t'] - T0:.0f} s หลังเกิดเหตุ", lead_text(a["lead_s"], a["lead_lg"])]
-        else:
-            rows.append("ไม่แจ้งเตือน (ต่ำกว่า MMI III)")
-        rows.append(f"คลื่น S มาถึง +{s['t_s'] - T0:.0f} s, คลื่น Lg +{s['t_lg'] - T0:.0f} s")
-        pts.append(dict(name=s["name"], lat=s["lat"], lon=s["lon"], kind=s["kind"],
-                        mmi=round(f["mmi"], 1), k=k, rom=rom,
-                        obs=(round(obs_mmi(s), 1) if obs_mmi(s) is not None else None),
-                        ko=(INT.mmi_class(obs_mmi(s))[0] if obs_mmi(s) is not None else None),
-                        alert=(a["level"] if a else 0), html=_popup_html(res, s),
-                        delta=round(s["delta"]), used=s.get("used", False),
-                        sensor=sensor_key(s),
-                        lead=(round(a["lead_s"]) if a else None),
-                        romo=(INT.mmi_class(obs_mmi(s))[1] if obs_mmi(s) is not None else None)))
-    data = dict(
-        epi=dict(lat=h["lat"], lon=h["lon"],
-                 html=f"<b>จุดศูนย์กลาง</b><br>{M.MW_LABEL} {p['mag']:.1f} (จาก {p['type']}) {M.size_class(p['mag'])}<br>"
-                      f"{RM.thai_time(T0)}<br>{RM.location_lines(h)[1]}"),
-        pts=pts, rings=[dict(k=k, r=r, rom=INT.MMI_TABLE[k][0]) for k, r in rings],
-        colors={str(k): c for k, c in MMI_COLORS.items()},
-        legend=[dict(k=k, rom=INT.MMI_TABLE[k][0], shake=INT.MMI_TABLE[k][1], dmg=INT.MMI_TABLE[k][2])
-                for k in range(1, 11) if k != 2],
-        title=f"ความรุนแรงแผ่นดินไหว (MMI)  {M.MW_LABEL} {p['mag']:.1f}",
-        note=(f"วงกลม = ขอบเขตที่คาดว่าสั่นถึงแต่ละระดับ (Vs30 {vs_ring:.0f} m/s"
-              + (f", ปรับจากสถานี {corr:+.1f} MMI" if corr else "") + ")"))
-    html = _MAP_TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False))
-    with open(out, "w", encoding="utf-8") as fh:
-        fh.write(html)
-    return out
-
-
-_MAP_TEMPLATE = """<!doctype html>
-<html lang="th"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Intensity Map (MMI)</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>
- html,body{margin:0;height:100%;font-family:Tahoma,"Leelawadee UI","Noto Sans Thai",sans-serif}
- #map{height:100%}
- .box{background:#fff;padding:8px 10px;border-radius:6px;box-shadow:0 1px 5px rgba(0,0,0,.35);font-size:12px;line-height:1.35}
- .box h4{margin:0 0 6px;font-size:14px}
- .sw{display:inline-block;width:18px;height:12px;border:1px solid #777;margin-right:6px;vertical-align:middle}
- .lbl{background:rgba(255,255,255,.85);border:0;box-shadow:none;font-weight:bold;font-size:11px;color:#222;line-height:1.25;padding:1px 4px}
-</style></head><body><div id="map"></div>
-<script>
-const D = __DATA__;
-const map = L.map('map');
-const ESRI = s => 'https://server.arcgisonline.com/ArcGIS/rest/services/' + s + '/MapServer/tile/{z}/{y}/{x}';
-const bases = {
-  'แผนที่สีเทาอ่อน (Esri)': L.tileLayer(ESRI('Canvas/World_Light_Gray_Base'), {maxZoom: 16, attribution: 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors'}),
-  'ภาพดาวเทียม': L.tileLayer(ESRI('World_Imagery'), {maxZoom: 19, attribution: 'Esri, Maxar, Earthstar Geographics'}),
-  'แผนที่ถนน (Esri)': L.tileLayer(ESRI('World_Street_Map'), {maxZoom: 19, attribution: 'Esri'})};
-bases['แผนที่สีเทาอ่อน (Esri)'].addTo(map);
-// เส้นแบ่งเขตประเทศ/จังหวัด + ชื่อ อยู่บนสุด (ไม่ถูกพื้นสีบัง) และสลับชุดตามพื้นหลัง
-map.createPane('labels'); map.getPane('labels').style.zIndex = 450; map.getPane('labels').style.pointerEvents = 'none';
-map.createPane('labels_dark'); map.getPane('labels_dark').style.zIndex = 451; map.getPane('labels_dark').style.pointerEvents = 'none';
-map.getPane('labels_dark').style.filter = 'contrast(2.2) brightness(0.55)';
-const refSat = L.tileLayer(ESRI('Reference/World_Boundaries_and_Places'), {maxZoom: 16, pane: 'labels', attribution: 'Esri'});
-const refMap = L.tileLayer(ESRI('Canvas/World_Light_Gray_Reference'), {maxZoom: 16, pane: 'labels_dark', attribution: 'Esri'}).addTo(map);
-L.control.layers(bases, {'เส้นแบ่งเขตประเทศ/จังหวัด (ภาพดาวเทียม)': refSat, 'เส้นแบ่งเขตประเทศ/จังหวัด (แผนที่)': refMap},
-  {collapsed: false}).addTo(map);
-map.on('baselayerchange', e => { const sat = e.name === 'ภาพดาวเทียม';
-  const on = sat ? refSat : refMap, off = sat ? refMap : refSat;
-  if (map.hasLayer(off)) map.removeLayer(off); if (!map.hasLayer(on)) map.addLayer(on); });
-const col = k => D.colors[String(k)] || '#fff';
-const SHAPE = (sensor, c, z) => sensor === 'seismic'
-  ? '<svg width="' + z + '" height="' + z + '" style="display:block"><polygon points="' + z/2 + ',1.5 ' + (z-1.5) + ',' + (z-1.5) + ' 1.5,' + (z-1.5) + '" fill="' + c + '" stroke="#222" stroke-width="1.6"/></svg>'
-  : '<svg width="' + z + '" height="' + z + '" style="display:block"><rect x="2" y="2" width="' + (z-4) + '" height="' + (z-4) + '" fill="' + c + '" stroke="#222" stroke-width="1.6"/></svg>';
-const SNAME = {seismic: 'สถานีตรวจวัดแผ่นดินไหว (Seismic station)', strong_motion: 'สถานีตรวจวัดอัตราเร่งของพื้นดิน (Strong-motion station)'};
-const SSYM = {seismic: '&#9650;', strong_motion: '&#9632;'};
-const SLEG = () => ['seismic', 'strong_motion'].filter(k => D.pts.some(p => (p.kind === undefined || p.kind === 'station') && p.sensor === k))
-  .map(k => '<div style="display:flex;align-items:center;gap:6px;margin-top:2px">' + SHAPE(k, '#fff', 14) + SNAME[k] + '</div>').join('');
-
-const bounds = [[D.epi.lat, D.epi.lon]];
-// วงกลมขอบเขต MMI (ใหญ่ไปเล็ก ให้วงเล็กอยู่บน)
-D.rings.slice().sort((a,b)=>b.r-a.r).forEach(g => {
-  L.circle([D.epi.lat, D.epi.lon], {radius: g.r*1000, color:'#555', weight:1, dashArray:'4 4',
-    fillColor: col(g.k), fillOpacity: 0.22}).addTo(map)
-   .bindTooltip('MMI ' + g.rom + ' ถึงระยะ ~' + Math.round(g.r) + ' km', {sticky:true});
-});
-// จุดศูนย์กลาง
-L.marker([D.epi.lat, D.epi.lon], {icon: L.divIcon({className:'', html:
-  '<div style="font-size:26px;color:#c00;line-height:26px;text-shadow:0 0 3px #fff">&#10033;</div>',
-  iconSize:[26,26], iconAnchor:[13,13]})}).addTo(map).bindPopup(D.epi.html);
-// สถานีและตำแหน่งที่แจ้งเตือน
-D.pts.forEach(p => {
-  bounds.push([p.lat, p.lon]);
-  let m;
-  if (p.kind === 'station') {
-    m = L.circleMarker([p.lat, p.lon], {radius: 13, color: p.alert ? '#000' : '#888', weight: p.alert ? 3 : 1,
-      fillColor: col(p.k), fillOpacity: 0.95}).addTo(map);
-    L.marker([p.lat, p.lon], {icon: L.divIcon({className: '', html: SHAPE(p.sensor, p.obs !== null ? col(p.ko) : '#bbb', 14),
-      iconSize: [14, 14], iconAnchor: [7, 8]})}).addTo(map).bindPopup('<b>' + p.name + '</b><br>' + p.html);
-  } else {
-    m = L.marker([p.lat, p.lon], {icon: L.divIcon({className:'', html:
-      '<div style="font-size:30px;line-height:30px;color:' + col(p.k) + ';-webkit-text-stroke:1.5px #000">&#9733;</div>',
-      iconSize:[30,30], iconAnchor:[15,15]})}).addTo(map);
-  }
-  m.bindPopup('<b>' + p.name + '</b><br>' + p.html);
-  const lab = p.obs!==null ? 'MMI วัดได้ ' + p.romo + ' (' + p.obs.toFixed(1) + ') · ทำนาย ' + p.rom + ' (' + p.mmi.toFixed(1) + ')'
-                           : 'MMI ทำนาย ' + p.rom + ' (' + p.mmi.toFixed(1) + ')';
-  L.tooltip({permanent:true, direction:'right', offset:[15,0], className:'lbl'})
-   .setLatLng([p.lat, p.lon]).setContent('<span style="border-left:4px solid ' + col(p.obs!==null ? p.ko : p.k) +
-     ';padding-left:4px">' + (p.kind === 'station' ? SSYM[p.sensor] + ' ' : '') + p.name + '<br>' + lab + '</span>').addTo(map);
-});
-// ตาราง MMI ของทุกสถานี
-const tab = L.control({position:'bottomleft'});
-tab.onAdd = () => { const d = L.DomUtil.create('div','box'); d.style.maxHeight='45vh'; d.style.overflow='auto';
-  const cell = (k, rom, v) => '<td style="background:' + col(k) + ';text-align:center;padding:1px 6px"><b>' + rom + '</b> ' + v.toFixed(1) + '</td>';
-  const rows = D.pts.slice().sort((a,b)=> (a.kind!=='station') - (b.kind!=='station') || a.delta - b.delta).map(p =>
-    '<tr><td style="padding:1px 6px">' + (p.kind!=='station' ? '&#9733; ' : SSYM[p.sensor] + ' ') + p.name + (p.kind==='station' && !p.used ? ' *' : '') + '</td>' +
-    '<td style="text-align:right;padding:1px 6px">' + p.delta.toLocaleString() + '</td>' +
-    (p.obs!==null ? cell(p.ko, p.romo, p.obs) : '<td style="text-align:center">-</td>') + cell(p.k, p.rom, p.mmi) +
-    '<td style="padding:1px 6px">' + (p.alert===2 ? 'สาธารณะ' : p.alert===1 ? 'แอป' : '-') +
-    (p.alert && p.lead!==null ? ' (' + (p.lead>0?'+':'') + p.lead + ' s)' : '') + '</td></tr>').join('');
-  const star = D.pts.some(p => p.kind==='station' && !p.used) ? '* input เข้าไปแต่ไม่ได้ใช้คำนวณขนาด, ' : '';
-  d.innerHTML = '<h4>MMI ของแต่ละสถานี</h4><table style="border-collapse:collapse"><tr style="border-bottom:1px solid #999">' +
-    '<th style="text-align:left;padding:1px 6px">สถานี</th><th style="padding:1px 6px">Δ km</th><th style="padding:1px 6px">MMI วัดได้</th>' +
-    '<th style="padding:1px 6px">MMI ทำนาย</th><th style="padding:1px 6px">แจ้งเตือน</th></tr>' + rows + '</table>' +
-    '<div style="font-size:11px;color:#555">' + star + 'เวลาในวงเล็บ = เตือนก่อนคลื่น S<br>' +
-    '&#9650; = สถานีตรวจวัดแผ่นดินไหว, &#9632; = สถานีตรวจวัดอัตราเร่งของพื้นดิน, &#9733; = ตำแหน่งที่แจ้งเตือน</div>';
-  return d; };
-tab.addTo(map);
-map.fitBounds(bounds, {padding:[40,40]});
-// คำอธิบาย
-const info = L.control({position:'topright'});
-info.onAdd = () => { const d = L.DomUtil.create('div','box');
-  d.innerHTML = '<h4>' + D.title + '</h4>' + D.note +
-   '<br>วงนอกของสถานี = MMI ทำนาย, สัญลักษณ์ตรงกลาง = MMI วัดได้, ขอบดำ = ได้รับคำเตือน<br>ดาว = ตำแหน่งที่แจ้งเตือน (ทำนาย)' + SLEG();
-  return d; };
-info.addTo(map);
-const leg = L.control({position:'bottomright'});
-leg.onAdd = () => { const d = L.DomUtil.create('div','box');
-  d.innerHTML = '<h4>มาตรา MMI (USGS)</h4>' + D.legend.map(r =>
-    '<div><span class="sw" style="background:' + col(r.k) + '"></span><b>' +
-    (r.k===3 ? 'II–III' : r.rom) + '</b> ' + r.shake + ' · เสียหาย: ' + r.dmg + '</div>').join('');
-  return d; };
-leg.addTo(map);
-</script></body></html>
-"""
 
 
 STATION_MAP_FILE = "intensity_station_map.html"
@@ -1513,103 +1366,11 @@ def make_station_map(res, sites, out=STATION_MAP_FILE):
         pts.append(dict(name=s["name"], lat=s["lat"], lon=s["lon"], mmi=obs_mmi(s),
                         sensor=sensor_key(s), popup="<br>".join(rows)))
     epi = dict(lat=h["lat"], lon=h["lon"], popup=_epi_html(res))
-    title = "ระดับความรุนแรงแผ่นดินไหว"
     sub = f"{RM.thai_time(h['origin_time'])}   {M.MW_LABEL} {p['mag']:.1f} (จาก {p['type']})"
-    try:
-        from map_plot import make_station_mmi_map
-    except (ImportError, AttributeError):
-        make_station_mmi_map = None
-    if make_station_mmi_map is not None:
-        ref = _usgs_reference(h)
-        html = make_station_mmi_map(pts, out, epi, field, title=title, subtitle=sub, rupture=rupture_info(res),
-                                    reference=ref if ref and ref.get("lat") is not None else None)
-        if html:
-            return html
-    import json
-    data = dict(epi=epi, pts=pts, field=field, title=title, sub=sub,
-                colors={str(k): c for k, c in MMI_COLORS.items()},
-                roman={str(k): INT.MMI_TABLE[k][0] for k in range(1, 11)})
-    with open(out, "w", encoding="utf-8") as fh:
-        fh.write(_STATION_MAP_TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False)))
-    return out
-
-
-_STATION_MAP_TEMPLATE = """<!doctype html>
-<html lang="th"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Station MMI Map</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>
- html,body{margin:0;height:100%;font-family:Tahoma,"Leelawadee UI","Noto Sans Thai",sans-serif}
- #map{height:100%}
- .head{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1000;text-align:center;
-       pointer-events:none;text-shadow:0 0 4px #fff,0 0 4px #fff}
- .head .t{font-size:28px;font-weight:bold;color:#e02020}.head .s{font-size:16px;color:#222}
- .lab{background:transparent;border:0;box-shadow:none;text-align:center;line-height:1.05;
-      text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 6px #fff;white-space:nowrap}
- .lab:before{display:none}
- .lab .v{font-size:26px;font-weight:bold;color:#333}.lab .n{font-size:15px;color:#222}
- .box{background:rgba(255,255,255,.92);padding:6px 10px;border-radius:6px;box-shadow:0 1px 5px rgba(0,0,0,.35);font-size:12px}
- .box td{width:30px;text-align:center;border:1px solid #999}
-</style></head><body><div id="map"></div>
-<script>
-const D = __DATA__;
-document.body.insertAdjacentHTML('afterbegin', '<div class="head"><div class="t">' + D.title +
-  '</div><div class="s">' + D.sub + '</div></div>');
-const map = L.map('map');
-const ESRI = s => 'https://server.arcgisonline.com/ArcGIS/rest/services/' + s + '/MapServer/tile/{z}/{y}/{x}';
-const bases = {
-  'แผนที่สีเทาอ่อน (Esri)': L.tileLayer(ESRI('Canvas/World_Light_Gray_Base'), {maxZoom: 16, attribution: 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors'}),
-  'ภาพดาวเทียม': L.tileLayer(ESRI('World_Imagery'), {maxZoom: 19, attribution: 'Esri, Maxar, Earthstar Geographics'}),
-  'แผนที่ถนน (Esri)': L.tileLayer(ESRI('World_Street_Map'), {maxZoom: 19, attribution: 'Esri'})};
-bases['แผนที่สีเทาอ่อน (Esri)'].addTo(map);
-// เส้นแบ่งเขตประเทศ/จังหวัด + ชื่อ อยู่บนสุด (ไม่ถูกพื้นสีบัง) และสลับชุดตามพื้นหลัง
-map.createPane('labels'); map.getPane('labels').style.zIndex = 450; map.getPane('labels').style.pointerEvents = 'none';
-map.createPane('labels_dark'); map.getPane('labels_dark').style.zIndex = 451; map.getPane('labels_dark').style.pointerEvents = 'none';
-map.getPane('labels_dark').style.filter = 'contrast(2.2) brightness(0.55)';
-const refSat = L.tileLayer(ESRI('Reference/World_Boundaries_and_Places'), {maxZoom: 16, pane: 'labels', attribution: 'Esri'});
-const refMap = L.tileLayer(ESRI('Canvas/World_Light_Gray_Reference'), {maxZoom: 16, pane: 'labels_dark', attribution: 'Esri'}).addTo(map);
-L.control.layers(bases, {'เส้นแบ่งเขตประเทศ/จังหวัด (ภาพดาวเทียม)': refSat, 'เส้นแบ่งเขตประเทศ/จังหวัด (แผนที่)': refMap},
-  {collapsed: false}).addTo(map);
-map.on('baselayerchange', e => { const sat = e.name === 'ภาพดาวเทียม';
-  const on = sat ? refSat : refMap, off = sat ? refMap : refSat;
-  if (map.hasLayer(off)) map.removeLayer(off); if (!map.hasLayer(on)) map.addLayer(on); });
-if (D.field) L.imageOverlay(D.field.uri, D.field.bounds, {opacity: 0.65}).addTo(map);
-const col = v => v === null ? '#bbb' : D.colors[String(Math.min(10, Math.max(1, Math.floor(v + 0.5))))];
-const SHAPE = (sensor, c, z) => sensor === 'seismic'
-  ? '<svg width="' + z + '" height="' + z + '" style="display:block"><polygon points="' + z/2 + ',1.5 ' + (z-1.5) + ',' + (z-1.5) + ' 1.5,' + (z-1.5) + '" fill="' + c + '" stroke="#222" stroke-width="1.6"/></svg>'
-  : '<svg width="' + z + '" height="' + z + '" style="display:block"><rect x="2" y="2" width="' + (z-4) + '" height="' + (z-4) + '" fill="' + c + '" stroke="#222" stroke-width="1.6"/></svg>';
-const SNAME = {seismic: 'สถานีตรวจวัดแผ่นดินไหว (Seismic station)', strong_motion: 'สถานีตรวจวัดอัตราเร่งของพื้นดิน (Strong-motion station)'};
-const SSYM = {seismic: '&#9650;', strong_motion: '&#9632;'};
-const SLEG = () => ['seismic', 'strong_motion'].filter(k => D.pts.some(p => (p.kind === undefined || p.kind === 'station') && p.sensor === k))
-  .map(k => '<div style="display:flex;align-items:center;gap:6px;margin-top:2px">' + SHAPE(k, '#fff', 14) + SNAME[k] + '</div>').join('');
-const rom = v => D.roman[String(Math.min(10, Math.max(1, Math.floor(v + 0.5))))];
-L.marker([D.epi.lat, D.epi.lon], {icon: L.divIcon({className:'', html:
-  '<div style="font-size:28px;color:#f39c12;line-height:28px;-webkit-text-stroke:1px #a04000">&#9733;</div>',
-  iconSize:[28,28], iconAnchor:[14,14]})}).addTo(map).bindPopup(D.epi.html || D.epi.popup);
-const b = [[D.epi.lat, D.epi.lon]];
-D.pts.forEach(p => {
-  b.push([p.lat, p.lon]);
-  const txt = p.mmi === null ? '-' : p.mmi.toFixed(1);
-  L.marker([p.lat, p.lon], {icon: L.divIcon({className: '', html: SHAPE(p.sensor, col(p.mmi), 18),
-      iconSize: [18, 18], iconAnchor: [9, 10]})})
-   .addTo(map).bindPopup('<b>' + p.name + '</b><br>' + p.popup)
-   .bindTooltip('<div class="v">' + txt + '</div><div class="n">' + p.name + '</div>',
-     {permanent: true, direction: 'top', offset: [0, -8], className: 'lab'});
-});
-map.fitBounds(b, {padding: [60, 60]});
-const leg = L.control({position: 'bottomleft'});
-leg.onAdd = () => { const d = L.DomUtil.create('div', 'box');
-  d.innerHTML = '<b>หน่วยวัด: MMI (Modified Mercalli Intensity)</b><table style="border-collapse:collapse;margin-top:4px"><tr>' +
-    [1,2,3,4,5,6,7,8,9,10].map(k => '<td style="background:' + D.colors[String(k)] + '">' + D.roman[String(k)] + '</td>').join('') +
-    '</tr></table>ตัวเลข = MMI ที่วัดได้ที่สถานี (จาก PGV, Worden et al. 2012)<br>' +
-    'พื้นสี = MMI ที่คาดจากขนาดและระยะ' + (D.field && D.field.corr ? ' (ปรับด้วยค่าที่สถานีวัดได้ ' +
-    (D.field.corr > 0 ? '+' : '') + D.field.corr.toFixed(1) + ')' : '') + SLEG();
-  return d; };
-leg.addTo(map);
-</script></body></html>
-"""
+    from map_plot import make_station_mmi_map
+    ref = _usgs_reference(h)
+    return make_station_mmi_map(pts, out, epi, field, title="ระดับความรุนแรงแผ่นดินไหว", subtitle=sub,
+                                rupture=rupture_info(res), reference=ref if ref and ref.get("lat") is not None else None)
 
 
 # ======================================================================

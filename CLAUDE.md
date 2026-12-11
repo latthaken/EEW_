@@ -81,18 +81,19 @@ python run_validation.py          # เทียบกับแคตตาล�
 ```
 มี `.venv` ในโฟลเดอร์ (Windows, Python 3.15) ไม่มีชุดทดสอบอัตโนมัติ; ตรวจผลด้วย `run_validation.py` และเทียบกับค่า "จริง" ใน `synthetic.py`
 - `.venv` ไม่มี pip และยังไม่มี `netCDF4` (ติดตั้งด้วย `uv pip install --python .venv/Scripts/python.exe netCDF4`); `global_vs30.grd` ไม่อยู่ในเครื่อง (gitignored) — ระบบยังรันได้โดยใช้ Vs30 จาก `stations.csv`
-- รันด้วย `MPLBACKEND=Agg` เมื่อไม่ต้องการหน้าต่างกราฟ; `run_validation.py` ใช้ ~7 นาที, `run_intensity.py` ~2.5 นาที → รันเบื้องหลัง
+- รันด้วย `MPLBACKEND=Agg` เมื่อไม่ต้องการหน้าต่างกราฟ; `run_validation.py` ใช้ ~7 นาที, `run_intensity.py` ~1.5 นาที → รันเบื้องหลัง
+- `run_intensity.py` ส่งต่อแผนที่ HTML ให้ `map_plot` (ต้องมี folium ไม่มีก็ข้ามแผนที่ HTML); HTML ของ folium มี id สุ่มทุกครั้ง เทียบผลให้ตัดเลขฐาน 16 ยาว 32 ตัวออกก่อน
 - รันเสร็จแล้วไฟล์ผลลัพธ์ที่ track จะเปลี่ยน ถ้าไม่ตั้งใจ commit ให้ `git checkout --` คืนค่า
 - Lint: `uvx --python 3.12 ruff check --select F *.py` 
 
 ## ข้อควรระวังเวลาแก้โค้ด
-- ไฟล์ใหญ่ที่รวม logic มาก: `run_intensity.py` (~86 KB), `pipeline.py` (~52 KB), `map_plot.py`, `magnitude.py` — อ่านเป็นช่วง (offset/limit) อย่าอ่านทั้งไฟล์
+- ไฟล์ใหญ่ที่รวม logic มาก: `run_intensity.py` (~93 KB), `pipeline.py` (~52 KB), `map_plot.py`, `magnitude.py` — อ่านเป็นช่วง (offset/limit) อย่าอ่านทั้งไฟล์
 - ไฟล์ผลลัพธ์ (`.png/.html/.kml/_detail.txt`) ถูก track ใน git จะเปลี่ยนทุกครั้งที่รันซ้ำ
 - สถานีใกล้ vs ไกล ใช้พารามิเตอร์คนละชุด (local vs regional) — แก้ threshold ต้องตรวจทั้งสองโหมด
 - คอมเมนต์และ output เป็นภาษาไทย ให้คงภาษาเดิมเมื่อเพิ่มโค้ด
 
 ## Graphify
-สร้าง knowledge graph ของโค้ดไว้แล้วที่ `graphify-out/` (graphify 0.9.103; 573 nodes, 1247 edges, 27 communities; `GRAPH_REPORT.md`, `graph.json`, `graph.html`)
+สร้าง knowledge graph ของโค้ดไว้แล้วที่ `graphify-out/` (graphify 0.9.129; 563 nodes, 1295 edges, 18 communities; `GRAPH_REPORT.md`, `graph.json`, `graph.html`)
 กราฟรวมเอกสาร `EEW_formulas.md` ด้วย: หัวข้อสูตรเชื่อมกับฟังก์ชันที่ใช้ (เช่น ข้อ 3.10 → `teleseism_check`) ใช้ `graphify explain "<ฟังก์ชัน>"` หาสูตรและเหตุผลประกอบได้
 ใช้ https://github.com/Graphify-Labs/graphify — ก่อนค้นโค้ดกว้าง ๆ ให้ดู `graphify-out/GRAPH_REPORT.md` หรือถามผ่าน CLI:
 ```bash
