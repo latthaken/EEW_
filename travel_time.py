@@ -15,7 +15,7 @@ travel_time.py
 import numpy as np
 
 import config as C
-from epicenter import phase_travel_time
+from epicenter import phase_travel_time, phase_name as _phase_name
 from signal_utils import haversine_km, azimuth_deg
 
 DEFAULT_DEPTH_KM = 10.0
@@ -42,12 +42,8 @@ def travel_time(delta_km, depth_km, phase="P"):
 
 
 def phase_name(delta_km, depth_km, phase):
-    """คลื่นที่มาถึงก่อนเป็นคลื่นตรง (Pg/Sg) หรือคลื่นใต้เปลือกโลก (Pn/Sn)"""
-    if phase == "Lg":
-        return "Lg"
-    v1 = C.VP_KM_S if phase == "P" else C.VS_KM_S
-    direct = np.sqrt(delta_km ** 2 + depth_km ** 2) / v1
-    return phase + ("g" if direct <= phase_travel_time(delta_km, depth_km, phase) + 1e-9 else "n")
+    """คลื่นที่มาถึงก่อนเป็นคลื่นตรง (Pg/Sg) หรือคลื่นใต้เปลือกโลก (Pn/Sn)  (สูตรเดียวกับ epicenter.phase_name)"""
+    return _phase_name(delta_km, phase, depth_km)
 
 
 def p_arrival_time(origin_time, R, vp=None, depth_km=DEFAULT_DEPTH_KM):

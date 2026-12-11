@@ -16,6 +16,7 @@ import numpy as np
 import config as C
 from data_loader import load_station_txt
 from p_wave import detect_p_wave
+from signal_utils import pyplot
 
 # ======================================================================
 #  ใส่ชื่อไฟล์ข้อมูลคลื่นแผ่นดินไหวตรงนี้
@@ -59,11 +60,8 @@ def main(path, profile="regional", plot=True):
     print(f"  Pick label   : {p['label']}")
 
     if plot:
-        try:
-            import matplotlib
-            matplotlib.use("Agg")
-            import matplotlib.pyplot as plt
-        except ImportError:
+        plt = pyplot()
+        if plt is None:
             print("(ไม่ได้ติดตั้ง matplotlib จึงไม่วาดกราฟ)")
             return
         t = np.arange(len(z)) / fs

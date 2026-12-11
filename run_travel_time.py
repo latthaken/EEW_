@@ -28,7 +28,7 @@ import config as C
 import run_magnitude as RM
 import travel_time as TT
 from epicenter import travel_time_2layer, phase_travel_time
-from signal_utils import haversine_km
+from signal_utils import haversine_km, pyplot
 
 # ======================================================================
 #  ตั้งค่าตรงนี้
@@ -64,11 +64,6 @@ def fmt(t):
     """epoch seconds -> 'UTC  (เวลาไทย)'"""
     u = datetime.fromtimestamp(t, tz=timezone.utc)
     return f"{u.strftime('%H:%M:%S.%f')[:-4]} UTC ({u.astimezone(THAI_TZ).strftime('%H:%M:%S')} น.)"
-
-
-def phase_name(delta, depth, phase):
-    """คลื่นที่มาถึงก่อนเป็นคลื่นตรง (g) หรือคลื่นใต้เปลือกโลก (n)  (Lg คงชื่อเดิม)"""
-    return TT.phase_name(delta, depth, phase)
 
 
 def blind_zone_km(t_after_origin, depth):
@@ -197,7 +192,7 @@ def report(res, stages, rows):
         print(f"\n================ [{r['name']}]  ({r['lat']}, {r['lon']}) ================")
         print(f"  ระยะทาง  : Δ = {r['delta']:.0f} km, R = {r['R']:.0f} km")
         for ph in ("P", "S", "Lg"):
-            print(f"  คลื่น {phase_name(r['delta'], h, ph):<3}  : ใช้เวลา {r['t'][ph]:7.1f} s   มาถึง {fmt(T0 + r['t'][ph])}")
+            print(f"  คลื่น {TT.phase_name(r['delta'], h, ph):<3}  : ใช้เวลา {r['t'][ph]:7.1f} s   มาถึง {fmt(T0 + r['t'][ph])}")
         print(f"  S − P    : {r['t']['S'] - r['t']['P']:.1f} s")
         print("  เวลาเตือนล่วงหน้า (บวก = เตือนทัน, ลบ = คลื่นมาถึงก่อน)")
         print(f"  {'':<26}{'ก่อนคลื่น S':>14}{'ก่อนคลื่น Lg':>14}")
@@ -212,16 +207,9 @@ def report(res, stages, rows):
 #  กราฟ / แผนที่
 # ======================================================================
 def plot(res, stages, rows, out="travel_time.png"):
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
+    plt = pyplot(thai=True)
+    if plt is None:
         return None
-    font = RM._thai_font()
-    if font:
-        plt.rcParams["font.family"] = font
-    plt.rcParams["axes.unicode_minus"] = False
     hypo, T0, h = res["hypo"], res["hypo"]["origin_time"], res["hypo"]["depth"]
     picks = hypo.get("picks_used") or []
     dist = [float(haversine_km(hypo["lat"], hypo["lon"], la, lo)) for _, _, _, la, lo in picks]

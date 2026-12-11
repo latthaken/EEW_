@@ -33,7 +33,7 @@ import travel_time as TT
 import intensity as INT
 import pipeline as PL
 from epicenter import azimuthal_gap, geiger_locate_2layer, phase_travel_time
-from signal_utils import EARTH_RADIUS_KM, haversine_km, acc_to_vel, remove_offset
+from signal_utils import EARTH_RADIUS_KM, haversine_km, acc_to_vel, remove_offset, pyplot
 
 try:
     from station_db import get_vs30
@@ -858,20 +858,6 @@ def detail_report(res, stages, updates, sites):
 # ======================================================================
 #  กราฟ
 # ======================================================================
-def _plt():
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
-        return None
-    font = RM._thai_font()
-    if font:
-        plt.rcParams["font.family"] = font
-    plt.rcParams["axes.unicode_minus"] = False
-    return plt
-
-
 MMI_COLORS = {1: "#ffffff", 2: "#bfccff", 3: "#a0e6ff", 4: "#80ffff", 5: "#7aff93", 6: "#ffff00",
               7: "#ffc800", 8: "#ff9100", 9: "#ff0000", 10: "#c80000"}      # สีมาตรฐานของ USGS ShakeMap
 
@@ -880,7 +866,7 @@ WAVE_MARKS = (("t_p", "#1f77b4", "P"), ("t_s", "#d62728", "S"), ("t_lg", "#ff7f0
 
 
 def plot_alert(res, sites, out="intensity_alert.png"):
-    plt = _plt()
+    plt = pyplot(thai=True)
     if plt is None:
         return None
     T0 = res["hypo"]["origin_time"]
@@ -919,7 +905,7 @@ def plot_alert(res, sites, out="intensity_alert.png"):
 
 
 def plot_distance(res, sites, out="intensity_distance.png"):
-    plt = _plt()
+    plt = pyplot(thai=True)
     if plt is None:
         return None
     hypo, p = res["hypo"], res["preferred"]
@@ -1147,7 +1133,7 @@ def _usgs_reference(hypo):
 
 def plot_mmi_map(res, sites, out=MMI_MAP_FILE):
     """แผนที่ MMI: พื้นสี MMI ที่คาด, สถานีสีตาม MMI ที่วัดได้, ค่าที่จังหวัด และแผงสรุปด้านขวา"""
-    plt = _plt()
+    plt = pyplot(thai=True)
     if plt is None:
         return None
     from matplotlib.colors import LinearSegmentedColormap

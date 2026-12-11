@@ -21,7 +21,7 @@ import functools
 import numpy as np
 
 import config as C
-from signal_utils import acc_to_disp, acc_to_vel
+from signal_utils import acc_to_vel, bandpass, integrate
 
 
 def _cfg(name, default):
@@ -135,10 +135,22 @@ def msbb_magnitude(z_acc, fs, epi_dist_km, depth_km, t0_rel=None, p_index=0, n_p
 # ======================================================================
 #  2) Mw_P  (คลื่น P 3 วินาทีแรก)
 # ======================================================================
+def p_window_motion(z_acc, fs, p_index, window=C.PD_TAUC_WINDOW_SEC, n_pre=None):
+    """
+    ความเร็ว v (cm/s) และการกระจัด u (cm) แนวดิ่งใน window วินาทีแรกของคลื่น P
+    การอินทิเกรตและตัวกรองเป็นแบบ causal ค่าในหน้าต่างขึ้นกับข้อมูลก่อนหน้าเท่านั้น
+    จึงตัดข้อมูลหลังหน้าต่างทิ้งได้โดยค่าไม่เปลี่ยน (เมื่อกำหนด n_pre: offset คิดจากช่วงต้นไฟล์)
+    """
+    end = p_index + int(window * fs)
+    z = np.asarray(z_acc, dtype=float)[:end] if n_pre else z_acc
+    v = acc_to_vel(z, fs, C.DISP_HIGHPASS_HZ, n_pre)
+    u = bandpass(integrate(v, fs), fs, fmin=C.DISP_HIGHPASS_HZ)        # = acc_to_disp โดยใช้ v ซ้ำ
+    return v[p_index:end], u[p_index:end]
+
+
 def pd_value(z_acc, fs, p_index, window=C.PD_TAUC_WINDOW_SEC, n_pre=None):
     """Pd = ค่าสูงสุดของการกระจัดแนวดิ่งใน window วินาทีแรกของคลื่น P (cm)"""
-    d = acc_to_disp(z_acc, fs, C.DISP_HIGHPASS_HZ, n_pre)
-    return float(np.max(np.abs(d[p_index:p_index + int(window * fs)])))
+    return float(np.max(np.abs(p_window_motion(z_acc, fs, p_index, window, n_pre)[1])))
 
 
 def magnitude_from_pd(pd_cm, hypo_dist_km):
@@ -146,12 +158,10 @@ def magnitude_from_pd(pd_cm, hypo_dist_km):
     return 4.748 + 1.371 * np.log10(pd_cm) + 1.883 * np.log10(max(hypo_dist_km, 1.0))
 
 
-def tau_c(z_acc, fs, p_index, window=C.PD_TAUC_WINDOW_SEC, n_pre=None):
-    """τc = 2π / sqrt(∫v² dt / ∫u² dt)   (Kanamori 2005)"""
-    v = acc_to_vel(z_acc, fs, C.DISP_HIGHPASS_HZ, n_pre)
-    u = acc_to_disp(z_acc, fs, C.DISP_HIGHPASS_HZ, n_pre)
-    sl = slice(p_index, p_index + int(window * fs))
-    return float(2 * np.pi / np.sqrt(np.sum(v[sl] ** 2) / max(np.sum(u[sl] ** 2), 1e-30)))
+def tau_c(z_acc, fs, p_index, window=C.PD_TAUC_WINDOW_SEC, n_pre=None, motion=None):
+    """τc = 2π / sqrt(∫v² dt / ∫u² dt)   (Kanamori 2005)   motion = (v, u) จาก p_window_motion ถ้ามีแล้ว"""
+    v, u = motion or p_window_motion(z_acc, fs, p_index, window, n_pre)
+    return float(2 * np.pi / np.sqrt(np.sum(v ** 2) / max(np.sum(u ** 2), 1e-30)))
 
 
 def magnitude_from_tauc(tc):
@@ -164,8 +174,9 @@ def mw_p_magnitude(z_acc, fs, p_index, epi_dist_km, depth_km=10.0, n_pre=None):
     if p_index is None or p_index < 0 or p_index >= len(z_acc) - int(2 * fs):
         return _result("Mw_P", reason="ข้อมูลไม่ครอบคลุมช่วงคลื่น P")
     R = float(np.hypot(epi_dist_km, depth_km))
-    pd = pd_value(z_acc, fs, p_index, n_pre=n_pre)
-    tc = tau_c(z_acc, fs, p_index, n_pre=n_pre)
+    v, u = p_window_motion(z_acc, fs, p_index, n_pre=n_pre)            # คำนวณครั้งเดียว ใช้ทั้ง Pd และ τc
+    pd = float(np.max(np.abs(u)))
+    tc = tau_c(z_acc, fs, p_index, motion=(v, u))
     m_pd, m_tc = float(magnitude_from_pd(pd, R)), float(magnitude_from_tauc(tc))
     return _result("Mw_P", 0.5 * (m_pd + m_tc), pd_cm=pd, tau_c=tc, m_pd=m_pd, m_tc=m_tc)
 

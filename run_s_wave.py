@@ -16,7 +16,7 @@ from p_wave import detect_p_wave
 from epicenter import predict_arrival
 from run_p_wave import to_utc
 from s_wave import pick_s_window
-from signal_utils import azimuth_deg
+from signal_utils import azimuth_deg, pyplot
 
 # ======================================================================
 #  ใส่ชื่อไฟล์ข้อมูลคลื่นแผ่นดินไหวตรงนี้ (เหมือนใน run_p_wave.py)
@@ -93,11 +93,8 @@ def main(path, profile="regional", plot=True):
     print(f"เวลาเกิดแผ่นดินไหวโดยประมาณ  : {to_utc(t0)} UTC   (T0 = Tp - tP(Δ))")
 
     if plot:
-        try:
-            import matplotlib
-            matplotlib.use("Agg")
-            import matplotlib.pyplot as plt
-        except ImportError:
+        plt = pyplot()
+        if plt is None:
             print("(ไม่ได้ติดตั้ง matplotlib จึงไม่วาดกราฟ)"); return
         t = np.arange(len(z)) / fs
         tp, ts = p["index"] / fs, s["index"] / fs

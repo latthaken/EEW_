@@ -20,7 +20,7 @@ import numpy as np
 
 import pipeline as PL
 from data_loader import DATA_DIR
-from signal_utils import destination_point
+from signal_utils import destination_point, pyplot
 from station_db import get_coords
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -85,11 +85,8 @@ def save_csv(result, path="network_picks.csv"):
 
 
 def plot_location(result, out="network_location.png"):
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
+    plt = pyplot()
+    if plt is None:
         return None
     hypo, sts = result["hypo"], result["stations"]
     fig, ax = plt.subplots(figsize=(9, 9))

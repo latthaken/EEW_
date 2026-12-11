@@ -27,7 +27,7 @@ from data_loader import load_station_txt, resolve_data_path, find_station_file
 from p_wave import detect_p_wave, pick_p_window
 from s_wave import pick_s_window
 from epicenter import geiger_locate_2layer, predict_arrival, phase_name, pick_weight, azimuthal_gap
-from signal_utils import haversine_km, azimuth_deg, bandpass
+from signal_utils import haversine_km, azimuth_deg, bandpass, pyplot
 
 PHASE_KEYS = {"P": ("tp", "wp"), "S": ("ts", "ws"), "Lg": ("tlg", "wlg")}
 
@@ -837,11 +837,8 @@ def plot_record_section(result, out="network_picks.png", max_stations=24, ref_hy
       ดำ = แนวดิ่ง Z, แดง = แนวราบ, เส้นทึบ = pick ที่ใช้, เส้นประ = pick ที่ไม่ใช้,
       เส้นจุด = เวลาที่คำนวณจากตำแหน่งสุดท้าย (P เขียว, S ม่วง, Lg ส้ม)
     """
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
+    plt = pyplot()
+    if plt is None:
         return None
     hypo = result["hypo"]
     sts = sorted(result["stations"], key=lambda q: q["dist_km"])[:max_stations]

@@ -91,9 +91,12 @@ python run_validation.py          # เทียบกับแคตตาล�
 - ไฟล์ผลลัพธ์ (`.png/.html/.kml/_detail.txt`) ถูก track ใน git จะเปลี่ยนทุกครั้งที่รันซ้ำ
 - สถานีใกล้ vs ไกล ใช้พารามิเตอร์คนละชุด (local vs regional) — แก้ threshold ต้องตรวจทั้งสองโหมด
 - คอมเมนต์และ output เป็นภาษาไทย ให้คงภาษาเดิมเมื่อเพิ่มโค้ด
+- กราฟ matplotlib ใช้ `signal_utils.pyplot(thai=...)` (Agg + ฟอนต์ไทย) อย่า import matplotlib เองในแต่ละไฟล์
+- ตัวกรอง (`bandpass` ค่าเริ่มต้น causal) และ `integrate` ขึ้นกับข้อมูลก่อนหน้าเท่านั้น ตัดข้อมูลท้ายทิ้งได้โดยค่าไม่เปลี่ยน (`magnitude.p_window_motion` ใช้หลักนี้)
+- เช็กว่าแก้แล้วผลไม่เปลี่ยน: รันทุก `run_*.py` ก่อน/หลังแก้ แล้วเทียบไฟล์ผลลัพธ์ทีละไบต์ (HTML ตัด id สุ่ม 32 ตัวของ folium ก่อน)
 
 ## Graphify
-สร้าง knowledge graph ของโค้ดไว้แล้วที่ `graphify-out/` (graphify 0.9.129; 561 nodes, 1293 edges, 17 communities; `GRAPH_REPORT.md`, `graph.json`, `graph.html`)
+สร้าง knowledge graph ของโค้ดไว้แล้วที่ `graphify-out/` (graphify 0.9.129; 562 nodes, 1313 edges, 23 communities; `GRAPH_REPORT.md`, `graph.json`, `graph.html`)
 กราฟรวมเอกสาร `EEW_formulas.md` ด้วย: หัวข้อสูตรเชื่อมกับฟังก์ชันที่ใช้ (เช่น ข้อ 3.10 → `teleseism_check`) ใช้ `graphify explain "<ฟังก์ชัน>"` หาสูตรและเหตุผลประกอบได้
 ใช้ https://github.com/Graphify-Labs/graphify — ก่อนค้นโค้ดกว้าง ๆ ให้ดู `graphify-out/GRAPH_REPORT.md` หรือถามผ่าน CLI:
 ```bash

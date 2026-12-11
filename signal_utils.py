@@ -83,3 +83,33 @@ def destination_point(lat, lon, az_deg, dist_km):
     l2 = l1 + np.arctan2(np.sin(az) * np.sin(d) * np.cos(p1),
                          np.cos(d) - np.sin(p1) * np.sin(p2))
     return np.degrees(p2), (np.degrees(l2) + 540.0) % 360.0 - 180.0
+
+
+# ============================ กราฟ ============================
+def thai_font():
+    """เลือกฟอนต์ภาษาไทยที่มีในเครื่อง (Windows: Tahoma / Leelawadee, Linux: Loma / Noto Sans Thai)"""
+    from matplotlib import font_manager
+    have = {f.name for f in font_manager.fontManager.ttflist}
+    for name in ("Leelawadee UI", "Tahoma", "Noto Sans Thai", "Loma", "Garuda", "TH Sarabun New"):
+        if name in have:
+            return name
+    return None
+
+
+def pyplot(thai=False):
+    """
+    matplotlib.pyplot แบบบันทึกไฟล์อย่างเดียว (Agg)  ไม่ได้ติดตั้ง matplotlib = None
+    thai=True : ตั้งฟอนต์ภาษาไทยและเครื่องหมายลบแบบ ASCII (มีผลกับทุกกราฟหลังจากนี้)
+    """
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return None
+    if thai:
+        font = thai_font()
+        if font:
+            plt.rcParams["font.family"] = font
+        plt.rcParams["axes.unicode_minus"] = False
+    return plt

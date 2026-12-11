@@ -26,7 +26,7 @@ import magnitude as M
 from data_loader import load_station_txt, resolve_data_path, find_station_file, DATA_DIR
 from p_wave import pick_p_window
 from epicenter import predict_arrival, azimuthal_gap
-from signal_utils import haversine_km, azimuth_deg, acc_to_vel, remove_offset
+from signal_utils import haversine_km, azimuth_deg, acc_to_vel, remove_offset, pyplot, thai_font
 from station_db import get_coords
 
 # ======================================================================
@@ -422,14 +422,7 @@ def detail_report(res):
 # ======================================================================
 #  กราฟ
 # ======================================================================
-def _thai_font():
-    """เลือกฟอนต์ภาษาไทยที่มีในเครื่อง (Windows: Tahoma / Leelawadee, Linux: Loma / Noto Sans Thai)"""
-    from matplotlib import font_manager
-    have = {f.name for f in font_manager.fontManager.ttflist}
-    for name in ("Leelawadee UI", "Tahoma", "Noto Sans Thai", "Loma", "Garuda", "TH Sarabun New"):
-        if name in have:
-            return name
-    return None
+_thai_font = thai_font          # ชื่อเดิม (สคริปต์อื่นเรียก RM._thai_font)
 
 
 MAG_CLASSES = [  # (ต่ำสุด, สูงสุด, คำบอกขนาด, ชื่อกลุ่มของ USGS, สี)
@@ -445,13 +438,10 @@ MAG_CLASSES = [  # (ต่ำสุด, สูงสุด, คำบอกข�
 
 def plot_alert(res, out=ALERT_PLOT):
     """กราฟแจ้งเตือน: มาตรวัดขนาด (แบ่งสีตามกลุ่มของ USGS) + เข็มชี้ขนาด + ช่วงคลาดเคลื่อน"""
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        from matplotlib.patches import Rectangle, Polygon
-    except ImportError:
+    plt = pyplot()
+    if plt is None:
         return None
+    from matplotlib.patches import Rectangle, Polygon
     if not res or res.get("preferred") is None:
         return None
     pick, hypo = res["preferred"], res["hypo"]
@@ -507,11 +497,8 @@ def plot_alert(res, out=ALERT_PLOT):
 
 
 def plot_summary(res, out="magnitude_summary.png"):
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
+    plt = pyplot()
+    if plt is None:
         return None
     net, pick = res["network"], res["preferred"]
     ts = [t for t in M.TYPES if net[t]["mag"] is not None]
