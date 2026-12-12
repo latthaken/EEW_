@@ -77,6 +77,7 @@ ALERT_STATIONS = True         # แจ้งเตือนที่ตำแห
 
 SHEAR_WAIT_S = 10.0           # รอคลื่นเฉือนเลยเวลาที่คาดเท่านี้ (เท่าหน้าต่าง pick) ก่อนนับว่าไม่พบ
 PUBLIC_MIN_SHEAR = 2          # เตือนสาธารณะเมื่อพบคลื่นเฉือนตรงเวลาที่คาดอย่างน้อยเท่านี้ สถานี
+TELE_CONFIRM_UPDATES = 2      # ต้องเข้าเกณฑ์ teleseism ติดกันกี่รอบอัปเดตจึงหยุดเตือน (รอบเดียวอาจมาจากตำแหน่งช่วงแรกที่ผิด)
 UPDATE_INTERVAL_S = 5.0      # ระบบอัปเดตขนาด/ความรุนแรงทุกกี่วินาที
 # ปรับค่าทำนายด้วยความรุนแรงที่สถานีวัดได้แล้ว (แนวคิดเดียวกับ ShakeMap / PLUM): เมื่อสถานีอย่างน้อย
 # OBS_MIN_STATIONS แห่งสั่นแรงสุดผ่านไปแล้ว ใช้ค่ากลางของ (MMI วัด − MMI ทำนาย) ปรับตำแหน่งที่คลื่นยังไม่ถึง
@@ -380,13 +381,15 @@ def shear_check(res, t, loc):
     คลื่นเฉือน (Lg, โหมด local = S) ตรงเวลาที่ตำแหน่ง loc ทำนายหรือไม่ ณ เวลา t
     -> (จำนวนสถานีที่ถึงเวลาคาดแล้ว, จำนวนที่พบ)  ตำแหน่งที่ใส่เอง = None
     แผ่นดินไหวไกลมากไม่มีคลื่น Lg ของเปลือกโลกมาตามเวลาที่ตำแหน่งใกล้เครือข่ายทำนาย
+    นับว่าพบเมื่อ pick ห่างจากเวลาที่ตำแหน่ง ณ เวลา t ทำนายไม่เกิน SHEAR_WAIT_S
+      (pick มาจากรอบสุดท้ายที่ค้นรอบตำแหน่งสุดท้าย ถ้าไม่เทียบเวลา ตำแหน่งช่วงแรกที่ผิดก็ยังดูเหมือนพบ)
     """
     picks = res["hypo"].get("locator_picks")
     if not picks:
         return None
     delay = RTT.PROCESSING_DELAY_S
-    shear = {p["code"]: p for p in picks if p["phase"] != "P"}
-    phase = "Lg" if any(p["phase"] == "Lg" for p in shear.values()) else "S"
+    phase = "Lg" if "Lg" in PL.profile_cfg(PROFILE)["s_phases"] else "S"     # เฟสตามโหมด เหมือน teleseism_check
+    shear = {p["code"]: p for p in picks if p["phase"] == phase}
     due = found = 0
     for p in picks:
         if p["phase"] != "P" or p["time"] + delay > t:
@@ -396,7 +399,7 @@ def shear_check(res, t, loc):
         if expected + SHEAR_WAIT_S + delay <= t:
             due += 1
             q = shear.get(p["code"])
-            found += q is not None and q["time"] + delay <= t
+            found += q is not None and q["time"] + delay <= t and abs(q["time"] - expected) <= SHEAR_WAIT_S
     return due, found
 
 
@@ -444,6 +447,7 @@ def simulate(res, stages, sites):
     _CM_CACHE.clear()
     tele_cfg = PL._cfg(None)
     res["tele_detect_t"] = None
+    tele_run = 0                                               # จำนวนรอบติดกันที่เข้าเกณฑ์ teleseism
     for s in sites:
         s.update(alert=None, upgrade=None)
     for t in times:
@@ -455,9 +459,12 @@ def simulate(res, stages, sites):
             continue
         unc = rel[2]
         shear = shear_check(res, t, loc)
-        if (shear and res["tele_detect_t"] is None and shear[0] >= tele_cfg["tele_min_p"]
-                and shear[1] / shear[0] < tele_cfg["tele_lg_frac"]):
-            res["tele_detect_t"] = t                            # ไม่พบคลื่นเฉือนตามเวลาที่คาด = teleseism
+        # รอบนี้เข้าเกณฑ์ = ยังไม่ออกคำเตือนใหม่, เข้าติดกัน TELE_CONFIRM_UPDATES รอบ = หยุดเตือนถาวร
+        tele = bool(shear and shear[0] >= tele_cfg["tele_min_p"] and shear[1] / shear[0] < tele_cfg["tele_lg_frac"])
+        if res["tele_detect_t"] is None:
+            tele_run = tele_run + 1 if tele else 0
+            if tele_run >= TELE_CONFIRM_UPDATES:
+                res["tele_detect_t"] = t                        # ไม่พบคลื่นเฉือนตามเวลาที่คาดติดกัน = teleseism
         public_ok = shear is None or shear[1] >= PUBLIC_MIN_SHEAR
         preds = {}
         for s in sites:
@@ -482,7 +489,7 @@ def simulate(res, stages, sites):
             if not public_ok:                                   # ยังไม่ยืนยันด้วยคลื่นเฉือน: เตือนได้แค่ระดับแอป
                 m_public = -np.inf
             lv, name = INT.alert_level(pick["mag"], mmi, m_public)
-            if res["tele_detect_t"] is not None:                # แผ่นดินไหวไกลมาก: ตำแหน่ง/MMI ใช้ไม่ได้ หยุดแจ้งเตือน
+            if tele or res["tele_detect_t"] is not None:        # แผ่นดินไหวไกลมาก: ตำแหน่ง/MMI ใช้ไม่ได้ หยุดแจ้งเตือน
                 lv, name = 0, "ไม่แจ้ง (teleseism)"
             row["pred"][s["name"]] = (mmi, lv)
             info = dict(t=t, M=pick["mag"], type=pick["type"], mmi=mmi, level=lv, name=name, corr=corrs[s["name"]],

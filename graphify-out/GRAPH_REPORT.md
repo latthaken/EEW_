@@ -1,17 +1,17 @@
 # Graph Report - code  (2026-12-12)
 
 ## Corpus Check
-- 26 files · ~41,675 words
+- 26 files · ~41,796 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 3 file(s) not represented in the graph (top: (none) 3)
 
 ## Summary
-- 562 nodes · 1313 edges · 23 communities (22 shown, 1 thin omitted)
-- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 28 edges (avg confidence: 0.94)
+- 562 nodes · 1314 edges · 23 communities (22 shown, 1 thin omitted)
+- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 29 edges (avg confidence: 0.94)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a53964a6`
+- Built from commit: `58e8fe64`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -45,24 +45,24 @@
 2. `locate_event()` - 23 edges
 3. `pyplot()` - 20 edges
 4. `phase_travel_time()` - 19 edges
-5. `azimuth_deg()` - 18 edges
+5. `detect_p_wave()` - 18 edges
 6. `predict_arrival()` - 18 edges
-7. `detect_p_wave()` - 18 edges
+7. `azimuth_deg()` - 18 edges
 8. `bandpass()` - 15 edges
 9. `load_station_txt()` - 15 edges
 10. `make_map()` - 14 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `3.11 หาความลึกแบบมีเงื่อนไข — `refine_depth`` --references--> `refine_depth()`  [INFERRED]
-  EEW_formulas.md → pipeline.py
 - `ข้อมูล` --references--> `check_time_coverage()`  [INFERRED]
   CLAUDE.md → pipeline.py
-- `ค่าตั้งต้น` --references--> `refine_depth()`  [INFERRED]
-  CLAUDE.md → pipeline.py
-- `ลำดับการทำงาน (pipeline)` --references--> `refine_depth()`  [INFERRED]
-  CLAUDE.md → pipeline.py
-- `ลำดับการทำงาน (pipeline)` --references--> `locate_event()`  [INFERRED]
-  CLAUDE.md → pipeline.py
+- `ข้อควรระวังเวลาแก้โค้ด` --references--> `p_window_motion()`  [INFERRED]
+  CLAUDE.md → magnitude.py
+- `3.11 หาความลึกแบบมีเงื่อนไข — `refine_depth`` --references--> `refine_depth()`  [INFERRED]
+  EEW_formulas.md → pipeline.py
+- `การเตือนและ teleseism` --references--> `shear_check()`  [INFERRED]
+  CLAUDE.md → run_intensity.py
+- `ลำดับการทำงาน (pipeline)` --references--> `plot_mmi_map()`  [INFERRED]
+  CLAUDE.md → run_intensity.py
 
 ## Import Cycles
 - None detected.

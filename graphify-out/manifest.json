@@ -60,9 +60,9 @@
     "semantic_hash": ""
   },
   "run_intensity.py": {
-    "mtime": 1797007812.2948196,
-    "seen": 1797008720.2758703,
-    "ast_hash": "ed7445d24d5011675aa5d0cd4cc46797",
+    "mtime": 1797071254.5785594,
+    "seen": 1797071531.3569472,
+    "ast_hash": "5e7de2170eaaa0e3a6a1af3fdf7d5631",
     "semantic_hash": ""
   },
   "run_magnitude.py": {
@@ -138,15 +138,15 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1797007409.040203,
-    "seen": 1797008720.2758703,
-    "ast_hash": "ac2f1ff796289f38711e0bb488f1cc20",
+    "mtime": 1797071499.2729523,
+    "seen": 1797071531.3569472,
+    "ast_hash": "02a0112edaec8a8be4462da5fed49a7d",
     "semantic_hash": ""
   },
   "EEW_formulas.md": {
-    "mtime": 1794309983.693475,
-    "seen": 1794310058.667709,
-    "ast_hash": "370d2f73e30ce74c8d70a334d89ba16e",
+    "mtime": 1797071499.2709007,
+    "seen": 1797071531.3569472,
+    "ast_hash": "fa8c9b95de220bbfd0db3821df093cd9",
     "semantic_hash": ""
   },
   "intensity_detail.txt": {
@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "magnitude_detail.txt": {
-    "mtime": 1797007933.0818,
-    "seen": 1797008720.2758703,
-    "ast_hash": "6276383715633ca1a1441ffb3d11a1c3",
+    "mtime": 1797008728.2393186,
+    "seen": 1797071531.3569472,
+    "ast_hash": "b827afbf6557dfe19fbe2aae5eaf46c5",
     "semantic_hash": ""
   },
   "requirements.txt": {

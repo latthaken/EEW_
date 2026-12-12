@@ -40,7 +40,7 @@
 - ทิศจาก plane-wave fit คลาดมาก (M8.8: 83° เทียบจริง ~35°) จึงไม่แสดงทิศในการ์ด
 - `run_validation.py`: `mmi_rmse` ใช้ผลสุดท้าย ส่วน `first_*`, `alert_*`, `lead_*` วัด ณ เวลาที่ต้องตัดสินใจ (Mw 7.7 RMSE รอบแรก 2.99 เทียบกับสุดท้าย 0.85)
 - `run_intensity.simulate` หาตำแหน่งจาก `hypo["locator_picks"]` ที่มาถึงแล้ว และคำนวณขนาดจากระยะของเวลานั้น (`location_at`, `magnitude_at`) แต่ pick, Pd/τc/Vmax และ QC ยังมาจากผลสุดท้าย
-- จำลองการรู้ teleseism จาก `shear_check`: สถานีที่ถึงเวลา Lg ที่คาด + 10 s อย่างน้อย `tele_min_p` และพบ < `tele_lg_frac` = หยุดเตือน (M8.8: รู้ที่ +144 s หลังคลื่น P แรก เตือนแอปไปแล้ว 25 สถานี สาธารณะ 0; ถ้า C2 คิดจากทั้งไฟล์จะไม่เข้าเกณฑ์) ความเร็วปรากฏช่วงแรกแยกไม่ได้ (M8.8 ~11, Mw 5.2 ~13 km/s) เกณฑ์ 3 ข้อของ `teleseism_check` ใช้กับผลสุดท้ายและการ์ด
+- จำลองการรู้ teleseism จาก `shear_check`: สถานีที่ถึงเวลา Lg ที่คาด + 10 s อย่างน้อย `tele_min_p` และพบ (pick ห่างจากเวลาที่คาด ≤ `SHEAR_WAIT_S`) < `tele_lg_frac` = รอบนั้นไม่เตือนใหม่, ติดกัน `TELE_CONFIRM_UPDATES` รอบ = หยุดเตือนถาวร (M8.8: รู้ที่ +164 s หลังคลื่น P แรก เตือนแอปไปแล้ว 25 สถานี สาธารณะ 0; ถ้า C2 คิดจากทั้งไฟล์จะไม่เข้าเกณฑ์) ความเร็วปรากฏช่วงแรกแยกไม่ได้ (M8.8 ~11, Mw 5.2 ~13 km/s) เกณฑ์ 3 ข้อของ `teleseism_check` ใช้กับผลสุดท้ายและการ์ด
 
 ## ค่าตั้งต้น
 - **`config.EVENT`** เลือกโฟลเดอร์เหตุการณ์ใน `station/` ที่สคริปต์ `run_*.py` ใช้ (ค่าตั้งต้น `2025-3-28_Mw7.7_station`) → `data_loader.DATA_DIR = station/<EVENT>` (`data_loader.event_dir()`); `"auto"`/ชื่อไฟล์/รหัสสถานีจะค้นในโฟลเดอร์นี้ก่อน แล้ว `station/` และโฟลเดอร์โค้ด
@@ -96,7 +96,7 @@ python run_validation.py          # เทียบกับแคตตาล�
 - เช็กว่าแก้แล้วผลไม่เปลี่ยน: รันทุก `run_*.py` ก่อน/หลังแก้ แล้วเทียบไฟล์ผลลัพธ์ทีละไบต์ (HTML ตัด id สุ่ม 32 ตัวของ folium ก่อน)
 
 ## Graphify
-สร้าง knowledge graph ของโค้ดไว้แล้วที่ `graphify-out/` (graphify 0.9.129; 562 nodes, 1313 edges, 23 communities; `GRAPH_REPORT.md`, `graph.json`, `graph.html`)
+สร้าง knowledge graph ของโค้ดไว้แล้วที่ `graphify-out/` (graphify 0.9.129; 562 nodes, 1314 edges, 23 communities; `GRAPH_REPORT.md`, `graph.json`, `graph.html`)
 กราฟรวมเอกสาร `EEW_formulas.md` ด้วย: หัวข้อสูตรเชื่อมกับฟังก์ชันที่ใช้ (เช่น ข้อ 3.10 → `teleseism_check`) ใช้ `graphify explain "<ฟังก์ชัน>"` หาสูตรและเหตุผลประกอบได้
 ใช้ https://github.com/Graphify-Labs/graphify — ก่อนค้นโค้ดกว้าง ๆ ให้ดู `graphify-out/GRAPH_REPORT.md` หรือถามผ่าน CLI:
 ```bash
