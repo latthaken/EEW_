@@ -33,7 +33,7 @@
 
 ## การเตือนและ teleseism
 - แนวรอยแตก: `config.KNOWN_RUPTURES` จับคู่จากเวลาเกิด ใช้กับแผนที่และ MMI สุดท้าย (`RUPTURE_HINDSIGHT`) ไม่ใช้กับการจำลองแจ้งเตือน; `run_validation.py` ปิดไว้ (`USE_KNOWN_RUPTURE = False`)
-- ระดับเตือน `intensity.alert_level(M, MMI, m_public)`: 2 = สาธารณะ (M ≥ 5.0, MMI ≥ 3.5; ถ้าใช้ Mw_P ต้อง M − ±unc ≥ 5.0 และต้องพบคลื่นเฉือนตรงเวลาที่คาดอย่างน้อย 2 สถานี), 1 = แอป (M ≥ 4.5, MMI ≥ 2.5), 0 = ไม่แจ้ง; `run_intensity.simulate()` จำลองการอัปเดตทุก `UPDATE_INTERVAL`
+- ระดับเตือน `intensity.alert_level(M, MMI, m_public)`: 2 = สาธารณะ (M ≥ 5.0, MMI ≥ 3.5; ถ้าใช้ Mw_P ต้อง M − ±unc ≥ 5.0 และต้องพบคลื่นเฉือนตรงเวลาที่คาดอย่างน้อย 2 สถานี; demo `eew_system.py` ใช้เกณฑ์เดียวกัน), 1 = แอป (M ≥ 4.5, MMI ≥ 2.5), 0 = ไม่แจ้ง; `run_intensity.simulate()` จำลองการอัปเดตทุก `UPDATE_INTERVAL`
 - `pipeline.teleseism_check` (ค่า `tele_*` ใน `DEFAULTS`): เข้า ≥ 2 จาก 3 เกณฑ์ = แผ่นดินไหวไกลมาก → ไม่เตือนทุกระดับ, การ์ดไม่แสดงตำแหน่ง/ระยะจากเมือง (`run_magnitude.is_teleseism`)
   1) v_app ของหน้าคลื่น P ≥ 15 km/s  2) พบ Lg < 35% ของสถานีที่มี P  3) เวลา Lg คลาด > 20 s
   ทดสอบแล้ว: M8.8 คัมชัตกา 3/3, เหตุการณ์ในภูมิภาคทั้ง 4 ได้ 0/3 — แก้เกณฑ์แล้วต้องรัน `run_validation.py` ดูทั้ง 5 เหตุการณ์
@@ -47,7 +47,7 @@
   - ค่าเลือกสถานีในแต่ละสคริปต์ (`STATIONS` ใน `run_network.py`, `SELECTED_STATIONS`/`DATA_FILE` ใน `run_magnitude.py`, `run_intensity.py`) ถ้าใส่ชื่อโฟลเดอร์เหตุการณ์จะทับ `config.EVENT` — เช็กก่อนสรุปว่ารันเหตุการณ์ไหน
   - `REF_EPICENTER` ใน `run_network.py` เป็นตำแหน่งของ Mw7.7 สะกาย ต้องเปลี่ยนเมื่อรันเหตุการณ์อื่น
   - รันเหตุการณ์อื่นโดยไม่แก้ไฟล์: `python -c "import config; config.EVENT='2026-05-18_M5.2_AllTMD'; import run_intensity as R; R.main()"` (ต้องตั้ง `config.EVENT` ก่อน import `data_loader`)
-- **`config.py` เป็นที่เดียวสำหรับค่าคงที่**: Vp=6.0, Vs=3.5, Vpn=8.0, Vsn=4.6, ความหนาเปลือกโลก 35 km, พารามิเตอร์ STA/LTA ชุด local และ `P_REGIONAL` (สถานี > ~300 km)
+- **`config.py` เป็นที่เดียวสำหรับค่าคงที่**: Vp=6.0, Vs=3.5, Vpn=8.0, Vsn=4.6, ความหนาเปลือกโลก 35 km, พารามิเตอร์ STA/LTA ชุด local และ `P_REGIONAL` (สถานี > ~300 km), เกณฑ์การเตือน `SHEAR_WAIT_S`/`PUBLIC_MIN_SHEAR`/`TELE_CONFIRM_UPDATES`
 - `pipeline.py` มี `DEFAULTS` ของขั้น network location (override ผ่าน `settings={...}` หรือชื่อเดียวกันใน `config.py`), `fix_depth=10 km` เป็นค่าตั้งต้น
 - ความลึก: `pipeline.refine_depth` ลองหาความลึกจาก pick ชุดสุดท้าย รับเมื่อผ่านเกณฑ์ `depth_*` (สถานีใกล้ ≤ 150 km, ±15 km, ตำแหน่งย้าย ≤ 30 km, RMS ดีขึ้น) ไม่ผ่านใช้ 10 km; ผลอยู่ใน `hypo["depth_info"]`, การ์ดบอกว่าวัดได้หรือค่าตรึง ทั้ง 5 เหตุการณ์ปัจจุบันใช้ค่าตรึง
 - `CRUST_THICKNESS_KM = 35` เป็นค่าปรับเทียบ: คลื่นหัว `(2H − h)·q` ที่ h = 10 km เท่าสูตรเดิม `2·30·q` แก้ค่านี้แล้วผลทุกเหตุการณ์เปลี่ยน ต้องรัน `run_validation.py`

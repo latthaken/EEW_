@@ -59,7 +59,7 @@ class EEWSystem:
             m = mw_p_magnitude(r["z"], fs, ip, delta, hypo["depth"], n_pre=n_pre)
             p.update(mw_p=m, epi_dist=delta, hypo_dist=R)
             vals.append(m["mag"])
-        return network_magnitude(vals)["mag"]
+        return network_magnitude(vals)
 
     # ---------- ขั้นที่ 5-6: เวลาเดินทาง + ความรุนแรงที่ตำแหน่งเรา ----------
     def run(self, processing_delay=1.0, verbose=True):
@@ -67,13 +67,18 @@ class EEWSystem:
         if not picks:
             print("ไม่พบแผ่นดินไหว"); return None
         hypo = self.locate(picks)
-        M = self.estimate_magnitude(picks, hypo)
+        net = self.estimate_magnitude(picks, hypo)
+        M = net["mag"]
 
         # เวลาออกคำเตือน = สถานีที่ 3 ได้ข้อมูล P ครบ 3 วินาที + เวลาประมวลผล
         alert_time = picks[2]["tp"] + C.PD_TAUC_WINDOW_SEC + processing_delay
         tt = site_warning(hypo, self.site["lat"], self.site["lon"], alert_time)
         pred = predict_mmi(M, tt["epi_dist_km"], hypo["depth"], self.site.get("vs30", C.DEFAULT_VS30))
-        _, level = alert_level(M, pred["mmi"])
+        # เกณฑ์สาธารณะเดียวกับ run_intensity: Mw_P หักช่วงคลาดเคลื่อน และต้องพบคลื่น S อย่างน้อย PUBLIC_MIN_SHEAR สถานี
+        m_public = M - max(0.3, net["mad"] or 0.0)
+        if sum(p.get("ts") is not None for p in picks) < C.PUBLIC_MIN_SHEAR:
+            m_public = -float("inf")
+        _, level = alert_level(M, pred["mmi"], m_public)
 
         result = {"picks": picks, "hypocenter": hypo, "M": M, "alert_time": alert_time,
                   "site": tt, "prediction": pred, "level": level}

@@ -1,7 +1,7 @@
 # Graph Report - code  (2026-12-12)
 
 ## Corpus Check
-- 26 files · ~41,796 words
+- 26 files · ~41,879 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 3 file(s) not represented in the graph (top: (none) 3)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `58e8fe64`
+- Built from commit: `0f4c04fe`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -59,9 +59,9 @@
   CLAUDE.md → magnitude.py
 - `3.11 หาความลึกแบบมีเงื่อนไข — `refine_depth`` --references--> `refine_depth()`  [INFERRED]
   EEW_formulas.md → pipeline.py
+- `ลำดับการทำงาน (pipeline)` --references--> `EEWSystem`  [INFERRED]
+  CLAUDE.md → eew_system.py
 - `การเตือนและ teleseism` --references--> `shear_check()`  [INFERRED]
-  CLAUDE.md → run_intensity.py
-- `ลำดับการทำงาน (pipeline)` --references--> `plot_mmi_map()`  [INFERRED]
   CLAUDE.md → run_intensity.py
 
 ## Import Cycles

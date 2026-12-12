@@ -75,9 +75,7 @@ TARGET_SITES = [
 ]
 ALERT_STATIONS = True         # แจ้งเตือนที่ตำแหน่งสถานีด้วย
 
-SHEAR_WAIT_S = 10.0           # รอคลื่นเฉือนเลยเวลาที่คาดเท่านี้ (เท่าหน้าต่าง pick) ก่อนนับว่าไม่พบ
-PUBLIC_MIN_SHEAR = 2          # เตือนสาธารณะเมื่อพบคลื่นเฉือนตรงเวลาที่คาดอย่างน้อยเท่านี้ สถานี
-TELE_CONFIRM_UPDATES = 2      # ต้องเข้าเกณฑ์ teleseism ติดกันกี่รอบอัปเดตจึงหยุดเตือน (รอบเดียวอาจมาจากตำแหน่งช่วงแรกที่ผิด)
+SHEAR_WAIT_S, PUBLIC_MIN_SHEAR, TELE_CONFIRM_UPDATES = C.SHEAR_WAIT_S, C.PUBLIC_MIN_SHEAR, C.TELE_CONFIRM_UPDATES  # ค่าใน config.py
 UPDATE_INTERVAL_S = 5.0      # ระบบอัปเดตขนาด/ความรุนแรงทุกกี่วินาที
 # ปรับค่าทำนายด้วยความรุนแรงที่สถานีวัดได้แล้ว (แนวคิดเดียวกับ ShakeMap / PLUM): เมื่อสถานีอย่างน้อย
 # OBS_MIN_STATIONS แห่งสั่นแรงสุดผ่านไปแล้ว ใช้ค่ากลางของ (MMI วัด − MMI ทำนาย) ปรับตำแหน่งที่คลื่นยังไม่ถึง
@@ -213,10 +211,13 @@ def despike(x, fs, ratio=None):
     med = median_filter(ax, size=w, mode="nearest")
     # ค่ากลางช่วง 2 s ถัดไป = med เลื่อนไปครึ่งหน้าต่าง (หน้าต่างเดียวกัน) ยกเว้นครึ่งหน้าต่างท้ายสัญญาณที่ต้องคิดเอง
     h = w // 2
-    after = np.empty_like(ax)
-    after[:len(ax) - h] = med[h:]
-    tail = ax[max(len(ax) - w, 0):]
-    after[len(ax) - h:] = median_filter(tail, size=w, mode="nearest", origin=-h)[len(tail) - h:]
+    if len(ax) > w:
+        after = np.empty_like(ax)
+        after[:len(ax) - h] = med[h:]
+        tail = ax[len(ax) - w:]
+        after[len(ax) - h:] = median_filter(tail, size=w, mode="nearest", origin=-h)[len(tail) - h:]
+    else:                                                          # สัญญาณสั้นกว่าหน้าต่าง: คิดตรง ๆ
+        after = median_filter(ax, size=w, mode="nearest", origin=-h)
     floor = np.median(ax) + 1e-12
     # spike = สูงกว่าทั้งรอบ ๆ และช่วงถัดไป (onset ของคลื่นจริงตามด้วยพลังงานต่อเนื่อง จึงไม่ถูกตัด)
     bad = ax > ratio * np.maximum(np.maximum(med, after), floor)
@@ -372,6 +373,8 @@ def location_at(res, t, state):
                                    init=(prev["lat"], prev["lon"]) if prev else None)
     except (ValueError, np.linalg.LinAlgError):                  # หาไม่ได้รอบนี้ ใช้ผลรอบก่อน
         loc = prev
+    if loc is not None and not np.isfinite([loc["lat"], loc["lon"], loc["origin_time"]]).all():
+        loc = prev                                                 # Geiger ลู่ออก (NaN/inf) ใช้ผลรอบก่อน
     state.update(n=len(ready), loc=loc)
     return loc
 
